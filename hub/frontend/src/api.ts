@@ -66,9 +66,10 @@ export type Snapshot = {
   collectors?: Collectors
   freshness: Record<Collector, {
     sampled_at?: string | null
+    interval_seconds?: NumberValue
     age_seconds: NumberValue
     status: 'current' | 'stale' | 'unavailable'
   }>
 }
 export type Point = [string, NumberValue]
-export type History = { resolution: 'sample' | 'hour'; series: Record<string, Point[]> }
+export type History = { resolution: 'sample' | 'hour'; window_end: string; series: Record<string, Point[]> }

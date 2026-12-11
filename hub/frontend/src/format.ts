@@ -8,7 +8,10 @@ export function rate(value: number | null | undefined) {
 }
 
 export function capacity(value: number | null | undefined) {
-  return valueText(value == null ? null : value / (1024 ** 3), ' GiB', 2)
+  if (value == null) return 'Unavailable'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log2(Math.max(1, value)) / 10)))
+  return valueText(value / 1024 ** i, ' ' + units[i], 2)
 }
 
 export function duration(seconds: number | null | undefined) {

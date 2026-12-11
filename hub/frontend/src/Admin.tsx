@@ -42,10 +42,10 @@ export function Admin({ onAccessChange }: { onAccessChange: () => void }) {
   }
 
   return <section className="admin">
-    <h1>Users</h1>
+    <h1>Manage users</h1>
     {error && <p role="alert" className="error">{error}</p>}
     {message && <p role="status">{message}</p>}
-    <form className="create-user" onSubmit={create}>
+    <div className="admin-grid"><form className="panel create-user" onSubmit={create}>
       <h2>Create a user</h2>
       <label>Username<input name="username" required maxLength={64} autoComplete="off" /></label>
       <label>Password<input name="password" type="password" required minLength={12} maxLength={1024}
@@ -55,7 +55,7 @@ export function Admin({ onAccessChange }: { onAccessChange: () => void }) {
       </select></label>
       <button className="primary" disabled={pending}>Create user</button>
     </form>
-    <h2>Host access</h2>
+    <section className="panel access-panel"><h2>Host access</h2>
     {accounts ? <ul className="accounts">{accounts.users.map(user => <li key={user.id}>
       <div><strong>{user.username}</strong><p>{user.role}</p></div>
       <div className="grants">{accounts.hosts.map(host => {
@@ -70,6 +70,6 @@ export function Admin({ onAccessChange }: { onAccessChange: () => void }) {
           {host.name}
         </label>
       })}</div>
-    </li>)}</ul> : !error && <p>Loading users…</p>}
+    </li>)}</ul> : !error && <p>Loading users…</p>}</section></div>
   </section>
 }

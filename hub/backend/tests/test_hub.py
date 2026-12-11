@@ -105,6 +105,7 @@ def test_initialize_restart_outage_and_recovery(hub, monkeypatch):
         assert metrics["summary"]["upload_bytes_per_second"] == 0
         assert metrics["freshness"]["temperature"]["status"] == "unavailable"
         before = get(client, f"/hosts/{host_id}/history")
+        assert before["resolution"] == "sample"
         assert before["series"]["cpu_percent"] == [[timestamp(agent.sampled_at), None]]
         agent.available = False
         degraded = wait_for_status(client, host_id, "stale")
@@ -122,7 +123,7 @@ def test_initialize_restart_outage_and_recovery(hub, monkeypatch):
         assert [host["id"] for host in get(client, "/hosts")] == [host_id]
         metrics = wait_for_status(client, host_id, "stale")
         assert metrics["host"]["last_contact"] == degraded["host"]["last_contact"]
-        assert get(client, f"/hosts/{host_id}/history") == before
+        assert get(client, f"/hosts/{host_id}/history")["series"] == before["series"]
         agent.cpu = 22.0
         agent.sampled_at = time.time()
         agent.available = True
@@ -187,11 +188,14 @@ def test_history_deduplicates_samples_and_retains_hourly_averages(hub):
         agent.sampled_at, agent.cpu = hour + offset, value
         record_snapshot(db, host_id, agent.snapshot(), now)
     with db.connect(write=True) as connection:
-        samples = history(connection, host_id, 6, now)["series"]["cpu_percent"]
+        recent = history(connection, host_id, 6, now)
+        assert recent["window_end"] == timestamp(now)
+        samples = recent["series"]["cpu_percent"]
         assert [value for _, value in samples] == [10, None, 20]
         prune_history(connection, now + 8 * DAY)
         assert not connection.execute("SELECT 1 FROM metric_samples").fetchone()
         hourly = history(connection, host_id, 2160, now + 8 * DAY)
+        assert hourly["window_end"] == timestamp(now + 8 * DAY)
         assert hourly["series"]["cpu_percent"] == [[timestamp(hour), 15.0]]
         prune_history(connection, now + 91 * DAY)
         assert not connection.execute("SELECT 1 FROM metric_hourly").fetchone()

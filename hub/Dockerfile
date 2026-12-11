@@ -4,6 +4,7 @@ COPY frontend/package.json frontend/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY frontend/index.html frontend/tsconfig.json ./
 COPY frontend/src ./src
+COPY frontend/public ./public
 RUN bun run --bun build
 
 FROM docker.io/library/python:3.12-slim

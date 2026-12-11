@@ -118,7 +118,7 @@ def history(connection, host_id, hours, now):
         for row in rows:
             for metric, value in json.loads(row["values_json"]).items():
                 points.setdefault(metric, []).append([timestamp(row["sampled_at"]), value])
-        return {"resolution": "sample", "series": points}
+        return {"resolution": "sample", "window_end": timestamp(now), "series": points}
     rows = connection.execute(
         """SELECT hour, metric, total / count AS average FROM metric_hourly
         WHERE host_id = ? AND hour >= ? ORDER BY hour""", (host_id, int(since // 3600) * 3600),
@@ -126,7 +126,7 @@ def history(connection, host_id, hours, now):
     points = {}
     for row in rows:
         points.setdefault(row["metric"], []).append([timestamp(row["hour"]), row["average"]])
-    return {"resolution": "hour", "series": points}
+    return {"resolution": "hour", "window_end": timestamp(now), "series": points}
 
 
 def host_info(host, role, poll_interval, now=None):
