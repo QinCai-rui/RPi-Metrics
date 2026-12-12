@@ -65,14 +65,14 @@ export type Collectors = {
 }
 export type Collector = keyof Collectors
 export type Snapshot = {
-  host: Host; summary: Record<string, NumberValue>; collectors?: Collectors; live_available: boolean
+  host: Host; summary: Record<string, NumberValue>; collectors?: Collectors; live_available: boolean; live_confirmed?: boolean | null; server_time: number
   sampling?: { mode?: 'idle' | 'live'; process_cpu_percent?: NumberValue; process_rss_bytes?: NumberValue }
   freshness: Record<Collector, {
-    sampled_at?: string | null; interval_seconds?: NumberValue; age_seconds: NumberValue
+    sampled_at?: string | null; interval_seconds?: NumberValue; actual_interval_seconds?: NumberValue; age_seconds: NumberValue
     status: 'current' | 'stale' | 'unavailable'; wall_ms?: NumberValue; cpu_ms?: NumberValue; throttle_reason?: string | null
   }>
 }
 // History times are epoch seconds; chart times are milliseconds.
-export type Point = [time: number, average: NumberValue, min?: NumberValue, max?: NumberValue, coverage?: NumberValue]
+export type Point = [time: number, average: NumberValue, min?: NumberValue, max?: NumberValue, coverage?: NumberValue, legacyAverage?: NumberValue]
 export type History = { resolution_seconds: number; window_start: number; window_end: number; cursor: number | null
   replace_from: number | null; series: Record<string, Point[]> }

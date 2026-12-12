@@ -9,8 +9,8 @@ export const metrics = [
   { key: 'temperature_celsius', label: 'Temperature', collector: 'temperature', color: 'temperature', unit: ' °C' },
 ] as const
 const channels = [...metrics,
-  { key: 'download_bytes_per_second', label: 'Download', collector: 'network', color: 'primary', unit: ' MiB/s' },
-  { key: 'upload_bytes_per_second', label: 'Upload', collector: 'network', color: 'secondary', unit: ' MiB/s' },
+  { key: 'download_bytes_per_second', label: 'Download', collector: 'network', color: 'primary', unit: ' MiB/s', divisor: 1048576 },
+  { key: 'upload_bytes_per_second', label: 'Upload', collector: 'network', color: 'secondary', unit: ' MiB/s', divisor: 1048576 },
 ] as const
 export type Channel = typeof channels[number]['key']
 export type ChartSeries = { label: string; color: typeof channels[number]['color']; maxGap: number; points: Point[] }
@@ -65,14 +65,13 @@ export function useSavedHistory(path: string, range: Range, visible: boolean, on
   return state?.query === query ? state : { history: null, failed: false }
 }
 
-export function appendLive(history: History | null, snapshot: Snapshot): History {
-  const end = Date.parse(snapshot.host.last_contact ?? '') / 1000 || Date.now() / 1000
+export function appendLive(history: History | null, snapshot: Snapshot | null, end: number): History {
   const start = end - 120
   const series: History['series'] = {}
   for (const { key, collector } of channels) {
-    const stamp = Date.parse(snapshot.freshness[collector].sampled_at ?? '') / 1000
+    const stamp = Date.parse(snapshot?.freshness[collector].sampled_at ?? '') / 1000
     const points = (history?.series[key] ?? []).filter(([at]) => at >= start)
-    if (snapshot.host.status === 'online' && stamp >= start && stamp > (points.at(-1)?.[0] ?? -Infinity)) {
+    if (snapshot?.live_confirmed && snapshot.host.status === 'online' && stamp >= start && stamp > (points.at(-1)?.[0] ?? -Infinity)) {
       points.push([stamp, snapshot.summary[key] ?? null])
     }
     series[key] = points.slice(-125)
@@ -80,17 +79,21 @@ export function appendLive(history: History | null, snapshot: Snapshot): History
   return { series, resolution_seconds: 0, window_start: start, window_end: end, cursor: null, replace_from: null }
 }
 
+export function chartPoint([time, avg, low, high, coverage, legacy]: Point, start: number, divisor: number): Point {
+  return [Math.max(start, time * 1000), avg == null ? null : avg / divisor,
+    low == null ? low : low / divisor, high == null ? high : high / divisor, coverage,
+    legacy == null ? legacy : legacy / divisor]
+}
+
 export function useHistoryWindow(history: History | null, range: Range): HistoryWindow {
   return useMemo(() => {
     const end = (history?.window_end ?? ('end' in range ? range.end : Date.now() / 1000)) * 1000
     const start = (history?.window_start ?? ('start' in range ? range.start : end / 1000 - range.hours * 3600)) * 1000
     const series = {} as Record<Channel, ChartSeries>
-    for (const { key, label, color, unit, collector } of channels) {
-      const divisor = unit === ' MiB/s' ? 1048576 : 1
-      const points: Point[] = (history?.series[key] ?? []).map(([time, avg, low, high, coverage]) => [
-        Math.max(start, time * 1000), avg == null ? null : avg / divisor,
-        low == null ? low : low / divisor, high == null ? high : high / divisor, coverage,
-      ])
+    for (const channel of channels) {
+      const { key, label, color, collector } = channel
+      const divisor = 'divisor' in channel ? channel.divisor : 1
+      const points = (history?.series[key] ?? []).map(point => chartPoint(point, start, divisor))
       const resolution = history?.resolution_seconds ?? 60
       series[key] = { label, color, points, maxGap: resolution ? resolution * 1500 : ['disk', 'temperature'].includes(collector) ? 24000 : 7500 }
     }

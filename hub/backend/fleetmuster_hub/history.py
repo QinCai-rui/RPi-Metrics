@@ -94,8 +94,12 @@ class Bucket:
     def point(self, when):
         if self.last is None and self.legacy_count:
             return [when, self.legacy_total / self.legacy_count, None, None, None]
-        return [when, self.weighted / self.coverage if self.coverage else self.last,
-                self.low, self.high, self.coverage]
+        point = [when, self.weighted / self.coverage if self.coverage else self.last,
+                 self.low, self.high, self.coverage]
+        # A mid-hour upgrade leaves two averages with incompatible weights.
+        if self.legacy_count:
+            point.append(self.legacy_total / self.legacy_count)
+        return point
 
 
 def slices(end, span, resolution, start, stop):
@@ -191,8 +195,7 @@ def history(connection, host, start, end, now, *, after=None, rolling=False):
             for r in connection.execute(
                 "SELECT * FROM metric_hourly WHERE host_id = ? AND hour >= ? AND hour < ?", (host["id"], replace, end),
             ):
-                if r["hour"] not in by_hour[r["metric"]]:
-                    legacy[r["metric"]][r["hour"]] = r
+                legacy[r["metric"]][r["hour"]] = r
             for metric in by_hour.keys() | legacy.keys():
                 # At the migration boundary use separate hourly points instead of
                 # mixing incompatible averages or dropping the old hours in a 6h bucket.

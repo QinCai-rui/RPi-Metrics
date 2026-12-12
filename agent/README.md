@@ -6,7 +6,9 @@ are acceptable.
 
 `GET /api/v1/metrics` returns the latest cached values. `timestamp` is the most
 recent collection attempt, and `freshness` contains each collector's UTC
-`sampled_at`, monotonic `age_seconds`, and current `interval_seconds`. A failed
+`sampled_at`, monotonic `age_seconds`, target `interval_seconds`, and
+`actual_interval_seconds` between the last two collection attempts (null until
+the second attempt). A failed
 or unsupported measurement is `null`; CPU usage and I/O rates are also `null`
 until a second counter reading. History is bounded in memory and is not persisted.
 

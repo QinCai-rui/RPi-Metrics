@@ -33,7 +33,8 @@ export function Sampling({ snapshot }: { snapshot: Snapshot }) {
         const f = snapshot.freshness[key]
         return <Card key={key} title={collectorNames[key]} subtitle={f.status} rows={[
           ['Last reading', f.sampled_at ? `${duration(f.age_seconds)} ago` : missing],
-          ['Collection interval', value(f.interval_seconds, ' s')],
+          ['Actual interval', value(f.actual_interval_seconds, ' s', 2)],
+          ['Target interval', value(f.interval_seconds, ' s')],
           ...(sampling ? [['Wall time', value(f.wall_ms, ' ms', 2)], ['CPU time', value(f.cpu_ms, ' ms', 2)]] as [string, string][] : []),
         ]}>{f.throttle_reason && <p className="throttle">Throttled · {f.throttle_reason}</p>}</Card>
       })}

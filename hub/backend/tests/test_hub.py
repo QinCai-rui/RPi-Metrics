@@ -210,3 +210,73 @@ def test_bookmark_uses_dashboard_not_api_fallback(hub, tmp_path):
         assert client.get("/hosts/bookmarked/cpu").text == "<h1>Dashboard</h1>"
         assert client.get("/api/v1/hosts/bookmarked").status_code == 401
         assert client.get("/api/v1/not-an-endpoint").status_code == 404
+
+
+@pytest.mark.parametrize("token_matches", [True, False])
+def test_live_confirmation_and_return_to_idle(hub, monkeypatch, token_matches):
+    from dataclasses import replace
+
+    settings, db, agent = hub
+    settings = replace(settings, activity_token="configured", idle_poll=60)
+    cli.initialize(settings, db)
+    remaining = 0
+
+    def respond(request):
+        nonlocal remaining
+        if token_matches and request.headers.get("X-Fleetmuster-Activity") == "configured":
+            remaining = 3
+        live = remaining > 0
+        remaining -= 1
+        payload = agent.snapshot()
+        payload["sampling"] = {"mode": "live" if live else "idle"}
+        payload["freshness"]["cpu"].update(interval_seconds=1 if live else 30, actual_interval_seconds=1.2)
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr("fleetmuster_hub.polling.agent_client", lambda settings: httpx.AsyncClient(
+        base_url=settings.agent_url, transport=httpx.MockTransport(respond)))
+    application = app.create_app(settings)
+    with TestClient(application) as client:
+        login(client)
+        [host] = get(client, "/hosts")
+        path = f"/hosts/{host['id']}/metrics"
+        wait_for_status(client, host["id"], "online")
+        deadline = time.monotonic() + 3
+        while True:
+            result = client.post(API + path + "/live", headers=CSRF).json()
+            if result["live_confirmed"] is not None:
+                break
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        assert result["live_confirmed"] is token_matches
+        assert result["freshness"]["cpu"]["actual_interval_seconds"] == 1.2
+        if token_matches:
+            # Expire the hub lease while the agent still has two live replies left.
+            application.state.poller.active_until = time.monotonic()
+            while get(client, path)["sampling"]["mode"] != "idle":
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+            assert get(client, path)["freshness"]["cpu"]["interval_seconds"] == 30
+
+
+def test_idle_hub_starting_during_an_existing_live_lease(hub, monkeypatch):
+    from dataclasses import replace
+
+    settings, db, agent = hub
+    settings = replace(settings, idle_poll=60)
+    cli.initialize(settings, db)
+    snapshot = agent.snapshot()
+    snapshot["sampling"] = {"mode": "live"}
+    snapshot["freshness"]["cpu"].update(interval_seconds=1, sampled_at=timestamp(time.time() - 15))
+    monkeypatch.setattr(agent, "snapshot", lambda: snapshot)
+    with TestClient(app.create_app(settings)) as client:
+        login(client)
+        [host] = get(client, "/hosts")
+        result = wait_for_status(client, host["id"], "online")
+        assert result["sampling"]["mode"] == "live"
+        assert result["freshness"]["cpu"]["status"] == "current"
+        snapshot["sampling"]["mode"] = "idle"
+        snapshot["freshness"]["cpu"]["interval_seconds"] = 30
+        deadline = time.monotonic() + 2
+        while get(client, f"/hosts/{host['id']}/metrics")["sampling"]["mode"] != "idle":
+            assert time.monotonic() < deadline
+            time.sleep(.02)

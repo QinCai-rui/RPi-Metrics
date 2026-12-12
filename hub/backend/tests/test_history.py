@@ -107,3 +107,13 @@ def test_long_range_does_not_mix_or_drop_legacy_neighbour(db):
     old, new = result['series']['cpu_percent']
     assert old == [T, 25, None, None, None]
     assert new[0] == T + 3600 and new[4] == 60
+
+@pytest.mark.parametrize("age", [8, 30])
+def test_upgrade_preserves_both_averages_in_the_same_hour(db, age):
+    with db.connect(write=True) as conn:
+        conn.execute("INSERT INTO metric_hourly VALUES ('test', 'cpu_percent', ?, ?, 58)", (T, 80 * 58))
+    before = prepared(T + 3480, busy=10, idle=10)
+    after = prepared(T + 3540, busy=11, idle=19)
+    save_batch(db, "test", [(after, T + 3540, list(observations(before, after, T + 3540)))], T + 3540)
+    result = read(db, T, T + age * DAY, T + age * DAY)
+    assert result["series"]["cpu_percent"] == [[T, 10, 10, 10, 60, 80]]

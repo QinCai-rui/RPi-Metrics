@@ -180,3 +180,25 @@ def test_throttle_uses_sustained_cpu_cost_not_wall_time():
     assert timing.throttled(71, True)
     assert not timing.throttled(71, False)
     assert not timing.throttled(73, True)
+
+
+def test_measured_interval_includes_collector_time_and_survives_mode_change():
+    def slow():
+        time.sleep(.02)
+        return {}
+
+    sampler = MetricsSampler(intervals={"x": (30, .01)}, collectors={"x": slow})
+    sampler.start()
+    try:
+        def timing():
+            return sampler.snapshot()["freshness"]["x"]
+
+        wait_for(lambda: timing()["sampled_at"] is not None)
+        assert timing()["actual_interval_seconds"] is None
+        sampler.set_active(True)
+        wait_for(lambda: timing()["actual_interval_seconds"] is not None)
+        sampler.set_active(False)
+        assert timing()["interval_seconds"] == 30
+        assert timing()["actual_interval_seconds"] >= .03
+    finally:
+        sampler.stop()

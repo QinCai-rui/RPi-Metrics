@@ -27,7 +27,7 @@ class Poller:
         self.lock = threading.Lock()
         self.active_until = 0
         saved = json.loads(host["snapshot"]) if host["snapshot"] else {}
-        self.cache = (host["last_contact"], bool(host["online"]), saved)
+        self.cache = (host["last_contact"], bool(host["online"]), saved, None)
         self.previous = saved
         self.pending = []
 
@@ -44,9 +44,9 @@ class Poller:
     def current(self, host):
         if host["id"] != self.host_id:
             return dict(host), {}
-        contacted, online, snapshot = self.cache
+        contacted, online, snapshot, live = self.cache
         hostname = (snapshot.get("system") or {}).get("hostname")
-        return dict(host, last_contact=contacted, online=online,
+        return dict(host, last_contact=contacted, online=online, live_confirmed=live,
                     observed_hostname=hostname if isinstance(hostname, str) else host["observed_hostname"]), snapshot
 
     async def flush(self, *, prune=False):
@@ -57,7 +57,8 @@ class Poller:
 
     async def run(self):
         failures, next_record = 0, 0
-        next_prune = time.monotonic() + 3600
+        startup = time.monotonic()
+        next_prune = startup + 3600
         try:
             async with agent_client(self.settings) as client:
                 while not self.stop.is_set():
@@ -71,7 +72,8 @@ class Poller:
                         response.raise_for_status()
                         snapshot = prepare_snapshot(response.json())
                         now = time.time()
-                        self.cache = (now, True, snapshot)
+                        live = snapshot["sampling"]["mode"] == "live"
+                        self.cache = (now, True, snapshot, live if active else None)
                         if len(self.pending) >= self.settings.batch_size:
                             await self.flush()
                         if started >= next_record:
@@ -92,8 +94,8 @@ class Poller:
                         if not failures:
                             logger.warning("Could not refresh local metrics: %s", type(exc).__name__)
                         failures = min(failures + 1, 10)
-                        contacted, _, snapshot = self.cache
-                        self.cache = (contacted, False, snapshot)
+                        contacted, _, snapshot, _ = self.cache
+                        self.cache = (contacted, False, snapshot, None)
                         if time.monotonic() >= next_prune:
                             try:
                                 await self.flush(prune=True)
@@ -108,7 +110,9 @@ class Poller:
                         if failures:
                             # Opening a dashboard must not reset outage backoff.
                             due = started + min(300, self.settings.active_poll * 2 ** (failures - 1) * jitter)
-                        elif now < self.active_until:
+                        elif now < self.active_until or (live and now < max(startup, self.active_until) + 6):
+                            # Read without the token until the agent's five-second lease expires.
+                            # Bound the extra polling if another client keeps the agent live.
                             due = min(started + self.settings.active_poll, next_record)
                         else:
                             due = min(started + self.settings.idle_poll, next_record)

@@ -25,10 +25,10 @@ function scale(series: ChartSeries[], unit: string) {
   let min = Infinity
   let max = -Infinity
   for (const { points } of series) {
-    for (const [, value, lo, hi] of points) {
+    for (const [, value, lo, hi, , legacy] of points) {
       if (value == null) continue
-      min = Math.min(min, lo ?? value)
-      max = Math.max(max, hi ?? value)
+      min = Math.min(min, lo ?? value, legacy ?? value)
+      max = Math.max(max, hi ?? value, legacy ?? value)
     }
   }
   if (unit === ' °C') {
@@ -109,6 +109,12 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
           }
           ctx.stroke()
           ctx.globalAlpha = 1
+          for (const [time, , , , , legacy] of points) {
+            if (legacy == null) continue
+            ctx.beginPath()
+            ctx.arc(x(time), y(legacy), 3, 0, 2 * Math.PI)
+            ctx.stroke()
+          }
         }
         const segments: [number, number][][] = []
         let segment: [number, number][] = []
@@ -238,6 +244,7 @@ export function Graph({ series, start, end, unit, label, resolution, onZoom }: P
         {active != null && readings && !drag && <><time dateTime={new Date(active).toISOString()}>{date(active)}</time>
           {series.map(({ label, color }, index) => <span className={`plot-value tone-${color}`} key={label}>
             {label} <strong>{value(readings[index]?.[1])}</strong>
+            {readings[index]?.[5] != null && ` · Legacy average ${value(readings[index]?.[5])}`}
           </span>)}</>}
       </div>
     </div>
@@ -248,9 +255,10 @@ export function Graph({ series, start, end, unit, label, resolution, onZoom }: P
         onChange={event => setInspection(times[Number(event.target.value)])} />
       <p>{date(selected)} {resolution > 0 && '· bucket start'}</p>
       {series.map(({ label }, i) => {
-        const [, avg, low, high, coverage] = samples.get(selected)?.[i] ?? []
+        const [, avg, low, high, coverage, legacy] = samples.get(selected)?.[i] ?? []
         return <p key={label}><strong>{label}:</strong> {resolution && avg != null ? 'Average ' : ''}{value(avg)}
           {low != null && high != null && ` · Min ${value(low)} · Max ${value(high)} · ${duration(coverage)} covered`}
+          {legacy != null && ` · Legacy average ${value(legacy)} (coverage unavailable)`}
           {coverage === null && avg != null && ' · Legacy average (coverage unavailable)'}</p>
       })}
     </details>

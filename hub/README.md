@@ -9,7 +9,8 @@ To offer optional live mode, set the same
 them. Generate a value with `openssl rand -hex 32`. Use a private shell
 environment or a gitignored environment file. Compose reads the token from its
 environment, so export it before running `docker compose up -d`. Then choose
-**Start live** on a host. Simply opening the dashboard does not speed up the agent.
+**Start live** on a host. The dashboard waits for the agent to confirm live
+sampling. If the agent stays idle, check that the two tokens match. Simply opening the dashboard does not speed up the agent.
 
 ## Start the native agent
 
@@ -141,7 +142,9 @@ observations, not all transient live peaks. Short windows use 1-minute buckets,
 then 5- or 15-minute buckets; longer windows use 1- or 6-hour buckets. Raw
 observations are retained for 7 days, hourly rollups for 90. Old hourly windows
 are aligned to stored buckets. Older count-only buckets are marked as legacy
-averages because their durations and extrema were never recorded. Network totals
+averages because their durations and extrema were never recorded. If the upgrade
+splits an hour, an open circle shows the old average alongside the new weighted
+average. **Inspect readings** lists both separately. Network totals
 exclude loopback and virtual interfaces; the Network page lists them separately.
 
 Before upgrading an existing installation, back up `hub.sqlite3` with SQLite's

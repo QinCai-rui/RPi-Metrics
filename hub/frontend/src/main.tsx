@@ -66,12 +66,14 @@ function HostPanel({ host, resource, onError, onStatus, navigate }: {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [liveTrace, setLiveTrace] = useState<History | null>(null)
   const [live, setLive] = useState(false)
+  const [liveRejected, setLiveRejected] = useState(false)
   const [trace, setTrace] = useState(false)
   const [range, setRange] = useState<Range>(defaultRange)
   const [beforeZoom, setBeforeZoom] = useState<Range | null>(null)
   const [metricsFailed, setMetricsFailed] = useState(false)
   const [visible, setVisible] = useState(() => !document.hidden)
   const path = hostPath(host.id)
+  const confirmed = live && visible && !metricsFailed && snapshot?.live_confirmed === true
   const showingLive = live && trace
   const saved = useSavedHistory(path, range, visible && !showingLive, onError)
   useEffect(() => {
@@ -79,6 +81,16 @@ function HostPanel({ host, resource, onError, onStatus, navigate }: {
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [])
+  // Age the trace even when the hub stops answering or the tab is hidden.
+  useEffect(() => {
+    if (!live || snapshot?.live_confirmed === undefined) return
+    const received = performance.now()
+    const expiry = setInterval(() => {
+      const now = snapshot.server_time + (performance.now() - received) / 1000
+      setLiveTrace(previous => appendLive(previous, null, now))
+    }, 2000)
+    return () => clearInterval(expiry)
+  }, [live, snapshot])
   useEffect(() => {
     if (!visible) return
     let timer: ReturnType<typeof setTimeout>
@@ -94,8 +106,12 @@ function HostPanel({ host, resource, onError, onStatus, navigate }: {
         setSnapshot(data)
         onStatus(data.host)
         if (live) {
-          if (!data.live_available) setLive(false)
-          else setLiveTrace(previous => appendLive(previous, data))
+          if (!data.live_available || data.live_confirmed === false) {
+            setLive(false)
+            setLiveRejected(data.live_confirmed === false)
+          } else {
+            setLiveTrace(previous => appendLive(previous, data, data.server_time))
+          }
         }
       } catch (error) {
         if (controller.signal.aborted) return
@@ -113,7 +129,7 @@ function HostPanel({ host, resource, onError, onStatus, navigate }: {
   const metadata = [current.observed_hostname, system?.distribution ?? system?.os, system?.architecture].filter(Boolean)
   const history = showingLive ? liveTrace : saved.history
   const window = useHistoryWindow(history, range)
-  const liveLabel = !visible && live ? 'Paused in background' : live ? 'Updates about every second' : snapshot?.live_available ? 'Live is off' : 'Live requires a shared activity token'
+  const liveLabel = !visible && live ? 'Paused in background' : confirmed ? 'Updates about every second' : live ? 'Waiting for live sampling…' : snapshot?.live_available ? 'Live is off' : 'Live requires a shared activity token'
   const HeadingIcon = resources[resource].icon
   return <article className="host-panel">
     <header className="host-heading">
@@ -122,7 +138,7 @@ function HostPanel({ host, resource, onError, onStatus, navigate }: {
         {metadata.length > 0 && <p className="host-meta">{metadata.join('  ·  ')}</p>}</div>
       <div className="host-controls"><div className="live-control"><small>{snapshot ? liveLabel : 'Connecting to agent'}</small>
         <button aria-pressed={live} type="button" className={live ? 'live-on' : ''} disabled={!snapshot?.live_available}
-          onClick={() => { setLive(!live); setTrace(!live); setLiveTrace(null) }}>{live ? 'Stop live' : 'Start live'}</button></div>
+          onClick={() => { setLiveRejected(false); setLive(!live); setTrace(!live); setLiveTrace(null) }}>{live ? 'Stop live' : 'Start live'}</button></div>
         <p className="contact">{current.last_contact
           ? <time dateTime={current.last_contact} title={localTime(current.last_contact)}>Last contact {duration(Math.max(0, (Date.now() - Date.parse(current.last_contact)) / 1000))} ago</time>
           : 'No contact with the agent yet'}</p></div>
@@ -133,10 +149,11 @@ function HostPanel({ host, resource, onError, onStatus, navigate }: {
         onClick={event => follow(event, navigate)}><Icon />{label}</a>
     })}</nav>
     {current.status === 'stale' && <p className="notice" role="status">Could not refresh metrics from the agent. Showing the last available readings.</p>}
+    {liveRejected && <p className="notice" role="alert">The agent stayed in idle mode. Check that the agent and hub use the same activity token.</p>}
     {metricsFailed && <p className="error" role="alert">Could not refresh current readings. Retrying…</p>}
     <div className={`telemetry${resource !== 'overview' ? ' resource-telemetry' : ''}`}>
       {resource === 'overview' ? <Readings snapshot={snapshot} window={window} loading={!metricsFailed && !snapshot}
-        live={live} link={(key) => ({ href: hostPath(host.id, key), onClick: event => follow(event, navigate) })} /> :
+        live={confirmed} link={(key) => ({ href: hostPath(host.id, key), onClick: event => follow(event, navigate) })} /> :
         snapshot ? <ResourceDetails resource={resource} snapshot={snapshot} /> : !metricsFailed && <p role="status">Loading collector readings…</p>}
       <HistoryCharts resource={resource} history={history} window={window} failed={saved.failed} showingLive={showingLive}
         onZoom={showingLive ? undefined : (start, end) => { if (!beforeZoom) setBeforeZoom(range); setRange({ start, end }) }}>

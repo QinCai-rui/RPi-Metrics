@@ -123,8 +123,13 @@ def metrics(request: Request, host_id: str, user: User):
         poller.view(host_id)
     host, snapshot = poller.current(host)
     settings = request.app.state.settings
-    return JSONResponse(cached_metrics(snapshot, host_info(host, user["role"], settings.idle_poll),
-                                       user["role"], settings.idle_poll, bool(settings.activity_token)))
+    # An idle hub may see a live agent after a restart or while another client watches.
+    poll_allowance = 2 * settings.active_poll if host.get("live_confirmed") else settings.idle_poll
+    result = cached_metrics(snapshot, host_info(host, user["role"], settings.idle_poll),
+                            user["role"], poll_allowance, bool(settings.activity_token))
+    if request.method == "POST":
+        result["live_confirmed"] = host.get("live_confirmed")
+    return JSONResponse(result)
 
 
 @api.get("/hosts/{host_id}/history")

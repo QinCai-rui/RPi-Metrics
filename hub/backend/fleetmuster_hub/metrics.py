@@ -65,7 +65,7 @@ def prepare_snapshot(payload):
             raise ValueError("Agent returned an invalid collector snapshot")
         freshness[collector] = {
             "sampled_at": timestamp(sample_time(meta.get("sampled_at"))),
-            **{key: number(meta.get(key)) for key in ("interval_seconds", "wall_ms", "cpu_ms")},
+            **{key: number(meta.get(key)) for key in ("interval_seconds", "actual_interval_seconds", "wall_ms", "cpu_ms")},
             "throttle_reason": meta.get("throttle_reason") if isinstance(meta.get("throttle_reason"), str) else None,
         }
         summary.update({key: number(reading) for key, reading in readings(collector, value).items()})
@@ -100,12 +100,12 @@ def cached_metrics(snapshot, info, role, poll_interval, live_available):
         age = max(0, now - sampled) if sampled is not None else None
         if age is None or snapshot.get(collector) is None:
             status = "unavailable"
-        elif info["status"] != "online" or (interval and age > 2 * interval + (2 if snapshot.get("sampling", {}).get("mode") == "live" else poll_interval)):
+        elif info["status"] != "online" or (interval and age > 2 * interval + poll_interval):
             status = "stale"
         else:
             status = "current"
         freshness[collector] = {**meta, "age_seconds": age, "status": status}
-    result = {"host": info, "freshness": freshness, "summary": snapshot.get("summary", {}), "live_available": live_available}
+    result = {"host": info, "server_time": now, "freshness": freshness, "summary": snapshot.get("summary", {}), "live_available": live_available}
     if role != "guest":
         result["collectors"] = {name: snapshot.get(name) for name in COLLECTORS}
         result["sampling"] = snapshot.get("sampling", {})

@@ -29,7 +29,7 @@ class CollectorTiming:
     """Back off only on sustained *collector CPU time*, not scheduler or I/O delays."""
 
     def __init__(self):
-        self.wall_ms = self.cpu_ms = None
+        self.wall_ms = self.cpu_ms = self.actual_interval = None
         self.over_budget = 0
         self.throttled_until = 0
 
@@ -156,6 +156,7 @@ class MetricsSampler:
                 name: {"sampled_at": self._times[name],
                        "age_seconds": max(0, now - sampled) if sampled is not None else None,
                        "interval_seconds": self._interval(name, now, active),
+                       "actual_interval_seconds": self._timings[name].actual_interval,
                        "wall_ms": self._timings[name].wall_ms,
                        "cpu_ms": self._timings[name].cpu_ms,
                        "throttle_reason": "Collector exceeds its live CPU budget" if
@@ -224,6 +225,8 @@ class MetricsSampler:
                 with self._condition:
                     self._data[name] = value
                     self._times[name] = stamp
+                    previous = self._monotonic_times[name]
+                    self._timings[name].actual_interval = sampled - previous if previous is not None else None
                     self._monotonic_times[name] = sampled
                     attempted[name] = sampled
                     self._timings[name].observe(sampled, sampled - started, time.thread_time() - cpu_start,

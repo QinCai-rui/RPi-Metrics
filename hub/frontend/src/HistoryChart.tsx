@@ -62,9 +62,11 @@ export function HistoryCharts({ resource, history, window, failed, showingLive, 
   children: React.ReactNode; onZoom?: (start: number, end: number) => void
 }) {
   const { series, start, end } = window
-  const legacy = !showingLive && Object.values(history?.series ?? {}).some(points => points.some(([, v, , , coverage]) => v != null && coverage === null))
+  const points = Object.values(history?.series ?? {})
+  const overlap = points.some(line => line.some(point => point[5] != null))
+  const legacy = points.some(line => line.some(([, v, , , coverage]) => v != null && coverage === null))
   const caption = showingLive ? 'Last 2 minutes · browser buffer, not saved' : history ?
-    `${duration(history.resolution_seconds)} buckets · time-weighted avg / min / max${legacy ? ' · legacy buckets may have average only' : ''}` : ''
+    `${duration(history.resolution_seconds)} buckets · time-weighted avg / min / max${legacy ? ' · legacy buckets may have average only' : ''}${overlap ? ' · open circles show legacy averages' : ''}` : ''
   return <section className="history-section" aria-labelledby="history-heading">
     <header className="section-heading history-heading"><div><h2 id="history-heading">{showingLive ? 'Live trace' : 'Saved history'}</h2>
       {caption && <p className="history-caption">{caption}</p>}</div>{children}</header>
