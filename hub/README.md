@@ -4,11 +4,12 @@ Run the native agent and the hub on the same Linux machine. Open the dashboard a
 http://127.0.0.1:8080. The dashboard reads the hub's saved metrics. If the agent
 stops, the hub keeps the last readings, marks them stale, and retries.
 
-For faster sampling while the dashboard is visible, set the same
+To offer optional live mode, set the same
 `FLEETMUSTER_ACTIVITY_TOKEN` in the agent and hub environments before starting
 them. Generate a value with `openssl rand -hex 32`. Use a private shell
 environment or a gitignored environment file. Compose reads the token from its
-environment, so export it before running `docker compose up -d`.
+environment, so export it before running `docker compose up -d`. Then choose
+**Start live** on a host. Simply opening the dashboard does not speed up the agent.
 
 ## Start the native agent
 
@@ -92,7 +93,7 @@ docker compose run --rm hub fleetmuster-hub reset-password USERNAME
 | `FLEETMUSTER_BIND` | `127.0.0.1` | Hub listening address |
 | `FLEETMUSTER_PORT` | `8080` | Hub listening port |
 | `FLEETMUSTER_SECURE_COOKIE` | `0` | Set to `1` for HTTPS |
-| `FLEETMUSTER_ACTIVITY_TOKEN` | Unset | Shared token for faster sampling while viewing a host |
+| `FLEETMUSTER_ACTIVITY_TOKEN` | Unset | Shared token that enables the **Start live** control |
 | `FLEETMUSTER_DATA_DIR` | `$XDG_DATA_HOME/fleetmuster` or `~/.local/share/fleetmuster` | Native database directory. Docker uses `/data`. |
 | `FLEETMUSTER_FRONTEND_DIR` | `hub/frontend/dist` for an editable native install | Directory containing the built dashboard. Docker uses `/app/frontend`. |
 
@@ -102,14 +103,60 @@ overwrite `X-Forwarded-For` with the client's address. Set
 `FLEETMUSTER_SECURE_COOKIE=1` for the hub and use the HTTPS address to sign in.
 Keep the agent on loopback.
 
-The hub polls every 60 seconds while idle and every 2 seconds while a visible
-browser tab views the host. With the shared token, the agent samples CPU, memory,
-and network every 5 seconds, disk and temperature every 10 seconds, and system
-information every 30 seconds while the host is being viewed. The agent goes back
-to its idle intervals within about 20 seconds after the last tab stops viewing the
-host. The hub keeps recorded samples for 7 days and hourly averages for 90 days.
-Network totals exclude loopback and virtual interfaces. The collector details
-show rates for individual non-loopback interfaces.
+## Monitor a host
+
+Bookmark a host overview or a CPU, Memory, Storage, Network or Hardware page.
+The overview shows collection health, including the agent's CPU and resident
+memory and each collector's last wall time, CPU time, actual interval and any
+throttle reason. Backoff is based on sustained collector CPU cost, not host load.
+Hardware identity comes from Linux CPU information, DMI or device tree, PCI and
+DRM. Names depend on what the OS exposes, including its local PCI ID database.
+Restart the agent to refresh cached hardware identity after a hardware change.
+
+Charts offer presets and custom local dates. Drag across a saved chart or use
+**Zoom in** on touch or keyboard. Use arrow keys on a chart or open **Inspect
+readings** and move its slider to see an individual reading or bucket.
+
+With live mode off, the hub polls every 60 seconds. When you choose **Start
+live**, CPU, memory and network target one second, disk and temperature target 15
+seconds, and system information stays at two minutes. Leaving the host page,
+hiding the tab or closing the browser stops renewing the live lease. The agent
+returns to normal sampling within about 9 seconds. The **Live trace** keeps the
+last two minutes in the tab; it is not written to SQLite. The guest view shows
+aggregate metrics and does not expose hardware, interface details or agent
+process diagnostics.
+
+## Durable history and upgrades
+
+The hub takes durable observations about once a minute in both modes. It saves
+one snapshot on startup, then commits up to five observations together and
+flushes on clean shutdown. Saved history can lag by up to about five minutes
+under normal operation; an unclean exit can lose that uncommitted batch.
+
+CPU and network history use counter differences between durable observations,
+not the last one-second reading. Gauges use the endpoint value as an estimate
+for the elapsed interval. Buckets report minimum, maximum, time-weighted average
+and measured coverage, without filling long gaps. Min/max describe recorded
+observations, not all transient live peaks. Short windows use 1-minute buckets,
+then 5- or 15-minute buckets; longer windows use 1- or 6-hour buckets. Raw
+observations are retained for 7 days, hourly rollups for 90. Old hourly windows
+are aligned to stored buckets. Older count-only buckets are marked as legacy
+averages because their durations and extrema were never recorded. Network totals
+exclude loopback and virtual interfaces; the Network page lists them separately.
+
+Before upgrading an existing installation, back up `hub.sqlite3` with SQLite's
+backup operation, which includes committed data even in WAL mode. For example,
+from the native data directory:
+
+```sh
+umask 077
+sqlite3 hub.sqlite3 '.backup hub-before-upgrade.sqlite3'
+```
+
+For a container, use the same operation against the persisted volume. Keep the
+backup outside the container's writable layer. The hub applies migrations on
+startup and preserves existing accounts, grants, sessions and recorded data,
+subject to the usual history retention periods. Do not remove the data volume.
 
 ## Run the tests
 

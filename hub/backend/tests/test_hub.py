@@ -9,7 +9,7 @@ from fleetmuster_hub import app, cli
 from fleetmuster_hub.auth import COOKIE
 from fleetmuster_hub.config import Settings
 from fleetmuster_hub.db import Database
-from fleetmuster_hub.metrics import DAY, history, prune_history, record_snapshot, timestamp
+from fleetmuster_hub.metrics import timestamp
 
 API = "/api/v1"
 CSRF = {"X-Fleetmuster-Request": "1"}
@@ -49,7 +49,7 @@ class Agent:
 
 @pytest.fixture
 def hub(tmp_path, monkeypatch):
-    settings = Settings(tmp_path / "state", idle_poll=0.1, active_poll=0.05)
+    settings = Settings(tmp_path / "state", idle_poll=0.1, active_poll=0.05, batch_size=1)
     db = Database(settings.data_dir)
     agent = Agent()
     agent.sampled_at = time.time()
@@ -105,8 +105,8 @@ def test_initialize_restart_outage_and_recovery(hub, monkeypatch):
         assert metrics["summary"]["upload_bytes_per_second"] == 0
         assert metrics["freshness"]["temperature"]["status"] == "unavailable"
         before = get(client, f"/hosts/{host_id}/history")
-        assert before["resolution"] == "sample"
-        assert before["series"]["cpu_percent"] == [[timestamp(agent.sampled_at), None]]
+        assert before["resolution_seconds"] == 60
+        assert before["series"]["cpu_percent"][0][1] is None
         agent.available = False
         degraded = wait_for_status(client, host_id, "stale")
         assert degraded["host"]["last_contact"] is not None
@@ -177,25 +177,36 @@ def test_host_grants_guest_redaction_and_session_revocation(hub, monkeypatch):
         login(admin, ADMIN | {"password": new_password})
 
 
-def test_history_deduplicates_samples_and_retains_hourly_averages(hub):
-    settings, db, agent = hub
+
+def test_live_requires_opt_in_grant_and_header(hub):
+    from dataclasses import replace
+
+    settings, db, _ = hub
+    settings = replace(settings, activity_token="configured")
     cli.initialize(settings, db)
-    with db.connect() as connection:
-        host_id = connection.execute("SELECT id FROM hosts").fetchone()[0]
-    hour = int(time.time() // 3600) * 3600
-    now = hour + 1800
-    for offset, value in ((10, 10), (10, 10), (30, None), (40, 20)):
-        agent.sampled_at, agent.cpu = hour + offset, value
-        record_snapshot(db, host_id, agent.snapshot(), now)
-    with db.connect(write=True) as connection:
-        recent = history(connection, host_id, 6, now)
-        assert recent["window_end"] == timestamp(now)
-        samples = recent["series"]["cpu_percent"]
-        assert [value for _, value in samples] == [10, None, 20]
-        prune_history(connection, now + 8 * DAY)
-        assert not connection.execute("SELECT 1 FROM metric_samples").fetchone()
-        hourly = history(connection, host_id, 2160, now + 8 * DAY)
-        assert hourly["window_end"] == timestamp(now + 8 * DAY)
-        assert hourly["series"]["cpu_percent"] == [[timestamp(hour), 15.0]]
-        prune_history(connection, now + 91 * DAY)
-        assert not connection.execute("SELECT 1 FROM metric_hourly").fetchone()
+    application = app.create_app(settings)
+    with TestClient(application) as client:
+        assert client.post(API + "/hosts/not-a-host/metrics/live", headers=CSRF).status_code == 401
+        login(client)
+        [host] = get(client, "/hosts")
+        path = f"/hosts/{host['id']}/metrics"
+        assert get(client, path)["live_available"] is True
+        assert application.state.poller.active_until == 0
+        assert client.post(API + path + "/live").status_code == 403
+        assert client.post(API + "/hosts/not-a-host/metrics/live", headers=CSRF).status_code == 404
+        assert application.state.poller.active_until == 0
+        assert client.post(API + path + "/live", headers=CSRF).status_code == 200
+        assert application.state.poller.active_until > time.monotonic()
+
+
+def test_bookmark_uses_dashboard_not_api_fallback(hub, tmp_path):
+    from dataclasses import replace
+
+    settings, db, _ = hub
+    (tmp_path / "index.html").write_text("<h1>Dashboard</h1>")
+    settings = replace(settings, frontend_dir=tmp_path)
+    cli.initialize(settings, db)
+    with TestClient(app.create_app(settings)) as client:
+        assert client.get("/hosts/bookmarked/cpu").text == "<h1>Dashboard</h1>"
+        assert client.get("/api/v1/hosts/bookmarked").status_code == 401
+        assert client.get("/api/v1/not-an-endpoint").status_code == 404

@@ -114,7 +114,7 @@ def main():
             from .app import create_app
 
             uvicorn.run(
-                create_app(settings), host=settings.bind, port=settings.port, workers=1,
+                create_app(settings), host=settings.bind, port=settings.port, workers=1, access_log=False,
                 proxy_headers=True, forwarded_allow_ips="127.0.0.1,::1",
             )
     except ValidationError as exc:

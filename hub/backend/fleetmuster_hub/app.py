@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .auth import (
@@ -23,7 +24,8 @@ from .auth import (
 )
 from .config import Settings
 from .db import Database, audit
-from .metrics import cached_metrics, history, host_info
+from .history import DAY, history
+from .metrics import cached_metrics, host_info
 from .polling import Poller
 
 api = APIRouter(prefix="/api/v1")
@@ -42,7 +44,7 @@ Admin = Annotated[dict, Depends(require_admin)]
 
 def granted_host(connection, host_id, user):
     host = connection.execute(
-        """SELECT hosts.* FROM hosts JOIN host_access ON hosts.id = host_id
+        """SELECT id, name, kind, observed_hostname, last_contact, online FROM hosts JOIN host_access ON hosts.id = host_id
         WHERE hosts.id = ? AND user_id = ?""", (host_id, user["id"]),
     ).fetchone()
     if host is None:
@@ -100,30 +102,45 @@ def hosts(request: Request, user: User):
             FROM hosts JOIN host_access ON hosts.id = host_id
             WHERE user_id = ? ORDER BY name""", (user["id"],),
         )
-        return [host_info(host, user["role"], request.app.state.settings.idle_poll) for host in rows]
+        return [host_info(request.app.state.poller.current(host)[0], user["role"], request.app.state.settings.idle_poll)
+                for host in rows]
 
 
 @api.get("/hosts/{host_id}")
 def detail(request: Request, host_id: str, user: User):
     with request.app.state.db.connect() as connection:
         host = granted_host(connection, host_id, user)
-    return host_info(host, user["role"], request.app.state.settings.idle_poll)
+    return host_info(request.app.state.poller.current(host)[0], user["role"], request.app.state.settings.idle_poll)
 
 
 @api.get("/hosts/{host_id}/metrics")
+@api.post("/hosts/{host_id}/metrics/live", dependencies=[Mutation])
 def metrics(request: Request, host_id: str, user: User):
     with request.app.state.db.connect() as connection:
         host = granted_host(connection, host_id, user)
-    request.app.state.poller.view(host_id)
-    interval = request.app.state.settings.idle_poll
-    return cached_metrics(host, host_info(host, user["role"], interval), user["role"], interval)
+    poller = request.app.state.poller
+    if request.method == "POST":
+        poller.view(host_id)
+    host, snapshot = poller.current(host)
+    settings = request.app.state.settings
+    return JSONResponse(cached_metrics(snapshot, host_info(host, user["role"], settings.idle_poll),
+                                       user["role"], settings.idle_poll, bool(settings.activity_token)))
 
 
 @api.get("/hosts/{host_id}/history")
-def host_history(request: Request, host_id: str, user: User, hours: int = Query(6, ge=1, le=2160)):
+def host_history(request: Request, host_id: str, user: User,
+                 hours: float = Query(6, ge=1/60, le=2160),
+                 start: float | None = Query(None, ge=0), end: float | None = Query(None, ge=0),
+                 after: float | None = Query(None, ge=0)):
+    now = time.time()
+    rolling = start is None and end is None
+    if rolling:
+        start, end = now - hours * 3600, now
+    elif start is None or end is None or not 1 <= end - start <= 90 * DAY or end > now + 1:
+        raise HTTPException(422, "Choose a start and end within a range of up to 90 days, ending no later than now.")
     with request.app.state.db.connect() as connection:
-        granted_host(connection, host_id, user)
-        return history(connection, host_id, hours, time.time())
+        host = granted_host(connection, host_id, user)
+        return JSONResponse(history(connection, host, start, end, now, after=after if rolling else None, rolling=rolling))
 
 
 @api.get("/admin/users")
@@ -179,11 +196,11 @@ def create_app(settings=None):
             raise RuntimeError("Run fleetmuster-hub init first")
         db.migrate()
         with db.connect() as connection:
-            host = connection.execute("SELECT id FROM hosts WHERE kind = 'local'").fetchone()
+            host = connection.execute("SELECT * FROM hosts WHERE kind = 'local'").fetchone()
             admin = connection.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone()
         if not host or not admin:
             raise RuntimeError("Run fleetmuster-hub init first")
-        poller = app.state.poller = Poller(settings, db, host["id"])
+        poller = app.state.poller = Poller(settings, db, host)
         task = asyncio.create_task(poller.run())
         try:
             yield
@@ -210,5 +227,11 @@ def create_app(settings=None):
 
     app.include_router(api)
     if settings.frontend_dir and (settings.frontend_dir / "index.html").is_file():
+        @app.get("/hosts/{host_id}", include_in_schema=False)
+        @app.get("/hosts/{host_id}/{resource}", include_in_schema=False)
+        @app.get("/admin/users", include_in_schema=False)
+        def dashboard():
+            return FileResponse(settings.frontend_dir / "index.html", headers={"Cache-Control": "no-cache"})
+
         app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True))
     return app

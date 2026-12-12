@@ -43,6 +43,16 @@ MIGRATIONS = (
             action TEXT NOT NULL, subject TEXT
         )""",
     ),
+    (
+        # Keep v1 samples and count-only rollups intact; their old min/max cannot be recovered.
+        "ALTER TABLE metric_samples ADD COLUMN span_seconds REAL",
+        """CREATE TABLE metric_weighted_hourly (
+            host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+            hour INTEGER NOT NULL, metric TEXT NOT NULL, weighted_total REAL NOT NULL,
+            coverage REAL NOT NULL, minimum REAL NOT NULL, maximum REAL NOT NULL,
+            PRIMARY KEY (host_id, hour, metric)
+        )""",
+    ),
 )
 
 

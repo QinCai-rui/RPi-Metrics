@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import type { Collector, History, Snapshot } from './api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { api, type History, type Point, type Snapshot } from './api'
 
 export const metrics = [
   { key: 'cpu_percent', label: 'CPU', collector: 'cpu', color: 'primary', unit: '%' },
@@ -8,40 +8,92 @@ export const metrics = [
   { key: 'disk_percent', label: 'Disk peak', collector: 'disk', color: 'secondary', unit: '%' },
   { key: 'temperature_celsius', label: 'Temperature', collector: 'temperature', color: 'temperature', unit: ' °C' },
 ] as const
-
 const channels = [...metrics,
   { key: 'download_bytes_per_second', label: 'Download', collector: 'network', color: 'primary', unit: ' MiB/s' },
   { key: 'upload_bytes_per_second', label: 'Upload', collector: 'network', color: 'secondary', unit: ' MiB/s' },
 ] as const
 export type Channel = typeof channels[number]['key']
-export type ChartSeries = {
-  label: string; color: typeof channels[number]['color']; maxGap: number; points: [number, number | null][]
-}
+export type ChartSeries = { label: string; color: typeof channels[number]['color']; maxGap: number; points: Point[] }
 export type HistoryWindow = { series: Record<Channel, ChartSeries>; start: number; end: number }
+export type Range = { hours: number } | { start: number; end: number }
 
-export function useHistoryWindow(history: History | null, hours: number, snapshot: Snapshot | null): HistoryWindow {
-  // Ages change on every poll; only a change in sampling cadence affects the plots.
-  const cadences = channels.map(({ collector }) => snapshot?.freshness[collector as Collector]?.interval_seconds ?? 0).join(',')
-  return useMemo(() => {
-    const intervals = cadences.split(',').map(Number)
-    const anchor = Date.parse(history?.window_end ?? '') || Date.now()
-    const cutoff = anchor - hours * 3600000
-    const hourly = history?.resolution === 'hour'
-    let start = hourly ? Math.floor(cutoff / 3600000) * 3600000 : cutoff
-    let end = anchor
-    const series = {} as Record<Channel, ChartSeries>
-    channels.forEach(({ key, label, color, unit }, index) => {
-      const points: ChartSeries['points'] = []
-      for (const [stamp, value] of history?.series[key] ?? []) {
-        const time = Date.parse(stamp)
-        if (!Number.isFinite(time)) continue
-        start = Math.min(start, time)
-        end = Math.max(end, time)
-        points.push([time, unit === ' MiB/s' && value != null ? value / 1048576 : value])
+function merge(previous: History | null, next: History) {
+  if (!previous || previous.resolution_seconds !== next.resolution_seconds) return next
+  const series: History['series'] = {}
+  for (const { key } of channels) {
+    series[key] = (previous.series[key] ?? []).filter(([at]) => at >= next.window_start
+      && (next.replace_from == null || at < next.replace_from)).concat(next.series[key] ?? [])
+  }
+  return { ...next, series }
+}
+
+export function useSavedHistory(path: string, range: Range, visible: boolean, onError: (error: unknown) => void) {
+  const query = 'hours' in range ? `hours=${range.hours}` : `start=${range.start}&end=${range.end}`
+  const cache = useRef<{ key: string; data: History } | null>(null)
+  const [state, setState] = useState<{ query: string; history: History | null; failed: boolean }>()
+  useEffect(() => {
+    if (!visible) return
+    const key = `${path}?${query}`
+    let data = cache.current?.key === key ? cache.current.data : null
+    const rolling = query.startsWith('hours=')
+    if (data && !rolling) {
+      setState({ query, history: data, failed: false })
+      return
+    }
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      let failed = false
+      try {
+        const after = rolling && data?.cursor != null ? `&after=${data.cursor}` : ''
+        const next = await api<History>(`${path}/history?${query}${after}`, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        data = after ? merge(data, next) : next
+        cache.current = { key, data }
+      } catch (error) {
+        if (controller.signal.aborted) return
+        onError(error)
+        failed = true
       }
-      // A range can contain both active and idle polling. Keep normal idle samples connected.
-      series[key] = { label, color, points, maxGap: hourly ? 5400000 : Math.max(300000, intervals[index] * 2500) }
-    })
+      if (controller.signal.aborted) return
+      setState({ query, history: data, failed })
+      if (rolling || failed) timer = setTimeout(refresh, failed ? 15000 : 60000)
+    }
+    void refresh()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [query, path, visible, onError])
+  return state?.query === query ? state : { history: null, failed: false }
+}
+
+export function appendLive(history: History | null, snapshot: Snapshot): History {
+  const end = Date.parse(snapshot.host.last_contact ?? '') / 1000 || Date.now() / 1000
+  const start = end - 120
+  const series: History['series'] = {}
+  for (const { key, collector } of channels) {
+    const stamp = Date.parse(snapshot.freshness[collector].sampled_at ?? '') / 1000
+    const points = (history?.series[key] ?? []).filter(([at]) => at >= start)
+    if (snapshot.host.status === 'online' && stamp >= start && stamp > (points.at(-1)?.[0] ?? -Infinity)) {
+      points.push([stamp, snapshot.summary[key] ?? null])
+    }
+    series[key] = points.slice(-125)
+  }
+  return { series, resolution_seconds: 0, window_start: start, window_end: end, cursor: null, replace_from: null }
+}
+
+export function useHistoryWindow(history: History | null, range: Range): HistoryWindow {
+  return useMemo(() => {
+    const end = (history?.window_end ?? ('end' in range ? range.end : Date.now() / 1000)) * 1000
+    const start = (history?.window_start ?? ('start' in range ? range.start : end / 1000 - range.hours * 3600)) * 1000
+    const series = {} as Record<Channel, ChartSeries>
+    for (const { key, label, color, unit, collector } of channels) {
+      const divisor = unit === ' MiB/s' ? 1048576 : 1
+      const points: Point[] = (history?.series[key] ?? []).map(([time, avg, low, high, coverage]) => [
+        Math.max(start, time * 1000), avg == null ? null : avg / divisor,
+        low == null ? low : low / divisor, high == null ? high : high / divisor, coverage,
+      ])
+      const resolution = history?.resolution_seconds ?? 60
+      series[key] = { label, color, points, maxGap: resolution ? resolution * 1500 : ['disk', 'temperature'].includes(collector) ? 24000 : 7500 }
+    }
     return { series, start, end }
-  }, [history, hours, cadences])
+  }, [history, range])
 }

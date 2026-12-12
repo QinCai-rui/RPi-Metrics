@@ -9,7 +9,7 @@ import pytest
 from agent.main import app, get_metrics, lifespan
 from agent.metrics.cpu import CPUCollector
 from agent.metrics import cpu
-from agent.metrics.sampler import DEFAULT_INTERVALS, MetricsSampler, RateCalculator
+from agent.metrics.sampler import CollectorTiming, DEFAULT_INTERVALS, MetricsSampler, RateCalculator
 
 
 def wait_for(predicate, timeout=2):
@@ -21,10 +21,10 @@ def wait_for(predicate, timeout=2):
 
 
 def test_default_intervals_and_validation():
-    assert DEFAULT_INTERVALS["cpu"] == (30, 5)
-    assert DEFAULT_INTERVALS["disk"] == (60, 10)
-    assert DEFAULT_INTERVALS["temperature"] == (60, 10)
-    assert DEFAULT_INTERVALS["system"] == (120, 30)
+    assert DEFAULT_INTERVALS["cpu"] == (30, 1)
+    assert DEFAULT_INTERVALS["disk"] == (60, 15)
+    assert DEFAULT_INTERVALS["temperature"] == (60, 15)
+    assert DEFAULT_INTERVALS["system"] == (120, 120)
     with pytest.raises(ValueError):
         MetricsSampler(intervals={"x": (0, 1)}, collectors={"x": lambda: None})
 
@@ -158,11 +158,25 @@ def test_activity_requires_loopback_and_token_and_expires():
     request.client.host = "192.0.2.8"
     assert cpu_interval() == 30
     request.client.host = "127.0.0.1"
-    assert cpu_interval() == 5
-    now = 8
-    assert cpu_interval() == 5
+    assert cpu_interval() == 1
+    now = 3
+    assert cpu_interval() == 1
     request.headers.clear()
-    now = 13
-    assert cpu_interval() == 5
-    now = 21
+    now = 7
+    assert cpu_interval() == 1
+    now = 9
     assert cpu_interval() == 30
+
+
+def test_throttle_uses_sustained_cpu_cost_not_wall_time():
+    timing = CollectorTiming()
+    for now in range(10):
+        timing.observe(now, wall=1, cpu=.001, live_interval=1, active=True)
+        assert not timing.throttled(now, True)
+    for now in range(10, 13):
+        timing.observe(now, wall=.03, cpu=.03, live_interval=1, active=True)
+        assert timing.throttled(now, True) == (now == 12)
+    timing.observe(17, wall=.003, cpu=.003, live_interval=1, active=True)
+    assert timing.throttled(71, True)
+    assert not timing.throttled(71, False)
+    assert not timing.throttled(73, True)

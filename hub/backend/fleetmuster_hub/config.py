@@ -13,7 +13,8 @@ class Settings:
     secure_cookie: bool = False
     frontend_dir: Path | None = None
     idle_poll: float = 60
-    active_poll: float = 2
+    active_poll: float = 1
+    batch_size: int = 5
     activity_token: str = field(default="", repr=False)
 
     @classmethod

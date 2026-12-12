@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import psutil
+from agent.metrics.hardware import identify_hardware
 
 
 PLATFORM_PROFILE = Path("/sys/firmware/acpi/platform_profile")
@@ -54,4 +55,5 @@ def collect_system():
         "boot_time": datetime.fromtimestamp(boot_time, timezone.utc).isoformat(),
         "uptime_seconds": int(time.time() - boot_time),
         "power_profile": detect_power_profile(),
+        "hardware": identify_hardware(),
     }

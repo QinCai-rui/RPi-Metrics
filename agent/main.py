@@ -1,9 +1,10 @@
 import asyncio
 import hmac
+import json
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 
 from agent.metrics.sampler import MetricsSampler
 
@@ -28,11 +29,16 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/api/v1/metrics")
 def get_metrics(request: Request):
     sampler = request.app.state.sampler
     token = getattr(request.app.state, "activity_token", b"")
     if (token and request.client and request.client.host in {"127.0.0.1", "::1"}
             and hmac.compare_digest(request.headers.get("X-Fleetmuster-Activity", "").encode(), token)):
-        sampler.keep_active(seconds=12)
+        sampler.keep_active(seconds=5)
     return sampler.snapshot()
+
+
+@app.get("/api/v1/metrics")
+async def metrics(request: Request):
+    return Response(json.dumps(get_metrics(request), separators=(",", ":"), allow_nan=False),
+                    media_type="application/json", headers={"Cache-Control": "no-store"})

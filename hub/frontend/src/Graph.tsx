@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { localTime, valueText } from './format'
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { Point } from './api'
+import { duration, valueText } from './format'
 import type { ChartSeries } from './history'
 import { useTheme } from './Theme'
 
@@ -24,10 +25,10 @@ function scale(series: ChartSeries[], unit: string) {
   let min = Infinity
   let max = -Infinity
   for (const { points } of series) {
-    for (const [, value] of points) {
+    for (const [, value, lo, hi] of points) {
       if (value == null) continue
-      min = Math.min(min, value)
-      max = Math.max(max, value)
+      min = Math.min(min, lo ?? value)
+      max = Math.max(max, hi ?? value)
     }
   }
   if (unit === ' °C') {
@@ -46,7 +47,7 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
     const element = canvas.current!
     const { min, max } = scale(series, unit)
     const formatTime = new Intl.DateTimeFormat(undefined, end - start > 86400000
-      ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' })
+      ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(end - start < 180000 ? { second: '2-digit' } : {}) })
     function draw() {
       const width = element.clientWidth
       const height = element.clientHeight
@@ -95,6 +96,20 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
       // Break the line at nulls and long gaps rather than interpolating missing readings.
       series.forEach(({ points, color, maxGap }, index) => {
         const stroke = theme.getPropertyValue(`--chart-${color}`).trim()
+        if (!miniature) {
+          ctx.strokeStyle = stroke
+          ctx.globalAlpha = .35
+          ctx.lineWidth = Math.max(1.5, Math.min(5, plotWidth / Math.max(1, points.length) * .25))
+          ctx.beginPath()
+          for (const [time, value, lo, hi] of points) {
+            if (value != null && lo != null && hi != null && hi > lo) {
+              ctx.moveTo(x(time), y(lo))
+              ctx.lineTo(x(time), y(hi))
+            }
+          }
+          ctx.stroke()
+          ctx.globalAlpha = 1
+        }
         const segments: [number, number][][] = []
         let segment: [number, number][] = []
         let last = -Infinity
@@ -119,7 +134,7 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
           }
           for (const [px, py] of coordinates) ctx.lineTo(px, py)
           ctx.stroke()
-           if (appearance === 'studio' || miniature) {
+          if (appearance === 'studio' || miniature) {
             ctx.lineTo(coordinates[coordinates.length - 1][0], base)
             ctx.lineTo(coordinates[0][0], base)
             ctx.closePath()
@@ -137,79 +152,107 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
   }, [canvas, series, start, end, unit, appearance, miniature])
 }
 
-export function Sparkline(props: PlotProps) {
+export const Sparkline = memo(function Sparkline(props: PlotProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   usePlot(canvas, props, true)
   return <canvas ref={canvas} className="sparkline" aria-hidden="true" />
-}
+})
 
-export function Graph({ series, start, end, unit, label }: PlotProps & { label: string }) {
+export function Graph({ series, start, end, unit, label, resolution, onZoom }: PlotProps & {
+  label: string; resolution: number; onZoom?: (start: number, end: number) => void
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [active, setActive] = useState<number | null>(null)
-  const [inspectionIndex, setInspectionIndex] = useState<number | null>(null)
+  const [inspection, setInspection] = useState<number | null>(null)
+  const [drag, setDrag] = useState<[number, number] | null>(null)
   usePlot(canvas, { series, start, end, unit })
-  const { times, samples, stats } = useMemo(() => {
-    const samples = new Map<number, (number | null)[]>()
-    const stats = series.map(({ points }, index) => {
-      let total = 0, count = 0, peak = -Infinity
-      for (const [time, value] of points) {
-        if (value == null) continue
-        const row = samples.get(time) ?? Array<number | null>(series.length).fill(null)
-        row[index] = value
+  const { times, samples } = useMemo(() => {
+    const samples = new Map<number, (Point | undefined)[]>()
+    series.forEach(({ points }, index) => {
+      for (const point of points) {
+        const [time] = point
+        const row = samples.get(time) ?? []
+        row[index] = point
         samples.set(time, row)
-        total += value
-        count++
-        peak = Math.max(peak, value)
       }
-      return { count, peak: count ? peak : null, average: count ? total / count : null }
     })
-    return { times: [...samples.keys()].sort((a, b) => a - b), samples, stats }
+    return { times: [...samples.keys()].sort((a, b) => a - b), samples }
   }, [series])
   const readings = active == null ? undefined : samples.get(active)
   const latest = times[times.length - 1]
-  const selectedIndex = Math.min(inspectionIndex ?? times.length - 1, times.length - 1)
+  const selectedIndex = inspection == null ? times.length - 1 : nearestIndex(times, inspection)
   const selected = times[selectedIndex]
-  const value = (reading: number | null | undefined) => valueText(reading, unit, unit === ' MiB/s' ? 2 : 1)
-  const describe = (time: number, readings: (number | null)[]) =>
-    `${localTime(new Date(time).toISOString())}. ${series.map(({ label }, index) => `${label}: ${value(readings[index])}`).join(', ')}`
+  const value = (reading: number | null | undefined) => valueText(reading, unit, unit === ' MiB/s' ? 3 : 1)
+  const date = (time: number) => new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
+  const describe = (time: number, row: (Point | undefined)[]) => `${date(time)}. ${series.map(({ label }, i) => `${label}: ${value(row[i]?.[1])}`).join(', ')}`
+  const ratio = (clientX: number, element: HTMLCanvasElement) => {
+    const rect = element.getBoundingClientRect()
+    return Math.min(1, Math.max(0, (clientX - rect.left - left) / Math.max(1, rect.width - left - right)))
+  }
+  const span = end - start
+  const minSpan = 60000
+  function zoom(a: number, b: number) {
+    if (b - a >= minSpan) onZoom?.(Math.floor(a / 1000), Math.min(Date.now() / 1000, Math.ceil(b / 1000)))
+  }
 
   return <div className="graph">
+    {onZoom && <div className="chart-actions">
+      <button type="button" disabled={span < 2 * minSpan} onClick={() => {
+        const middle = Math.max(start + span / 4, Math.min(end - span / 4, active ?? (start + end) / 2))
+        zoom(middle - span / 4, middle + span / 4)
+      }}>Zoom in</button>
+      <small>Drag across the chart to zoom</small>
+    </div>}
     <div className="plot">
-      <canvas ref={canvas} tabIndex={0} role="img"
-        aria-label={`${label} history. Last plotted time: ${describe(latest, samples.get(latest)!)}`}
-        onPointerMove={event => {
-          const rect = event.currentTarget.getBoundingClientRect()
-          const ratio = (event.clientX - rect.left - left) / (rect.width - left - right)
-          setActive(ratio >= 0 && ratio <= 1 ? times[nearestIndex(times, start + ratio * (end - start))] : null)
+      <canvas ref={canvas} tabIndex={0} role="img" aria-label={`${label}. Use arrow keys to inspect. ${describe(latest, samples.get(latest)!)}`}
+        onPointerDown={event => {
+          if (!onZoom || event.pointerType === 'touch' || event.button !== 0) return
+          const at = ratio(event.clientX, event.currentTarget)
+          event.currentTarget.setPointerCapture(event.pointerId)
+          setDrag([at, at])
         }}
-        onPointerLeave={() => setActive(null)} onBlur={() => setActive(null)}
+        onPointerMove={event => {
+          const at = ratio(event.clientX, event.currentTarget)
+          if (drag) setDrag([drag[0], at])
+          else setActive(times[nearestIndex(times, start + at * span)])
+        }}
+        onPointerUp={event => {
+          const at = ratio(event.clientX, event.currentTarget)
+          if (drag && Math.abs(at - drag[0]) > .02) zoom(start + Math.min(at, drag[0]) * span, start + Math.max(at, drag[0]) * span)
+          else setActive(times[nearestIndex(times, start + at * span)])
+          setDrag(null)
+        }}
+        onPointerCancel={() => setDrag(null)} onPointerLeave={() => setActive(null)} onBlur={() => setActive(null)}
         onKeyDown={event => {
-          if (event.key === 'Escape') setActive(null)
+          if (event.key === 'Escape') { setActive(null); setDrag(null) }
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
           const index = active == null ? times.length - 1 : nearestIndex(times, active) + (event.key === 'ArrowLeft' ? -1 : 1)
           setActive(times[Math.max(0, Math.min(index, times.length - 1))])
-        }}
-      />
-      {active != null && readings && <div className="plot-overlay" aria-hidden="true">
-        <span className="plot-guide" style={{ left: `${(active - start) / (end - start) * 100}%` }} />
+        }} />
+      {(drag || (active != null && readings)) && <div className="plot-overlay" aria-hidden="true">
+        {drag ? <span className="plot-selection" style={{ left: `${100 * Math.min(...drag)}%`, width: `${100 * Math.abs(drag[1] - drag[0])}%` }} />
+          : <span className="plot-guide" style={{ left: `${(active! - start) / span * 100}%` }} />}
       </div>}
-      <div className={readings ? 'plot-tooltip' : 'visually-hidden'} role="status">
-        {active != null && readings && <>
-          <time dateTime={new Date(active).toISOString()}>{localTime(new Date(active).toISOString())}</time>
+      <div className={readings && !drag ? 'plot-tooltip' : 'visually-hidden'} role="status">
+        {active != null && readings && !drag && <><time dateTime={new Date(active).toISOString()}>{date(active)}</time>
           {series.map(({ label, color }, index) => <span className={`plot-value tone-${color}`} key={label}>
-            {label} <strong>{value(readings[index])}</strong>
-          </span>)}
-        </>}
+            {label} <strong>{value(readings[index]?.[1])}</strong>
+          </span>)}</>}
       </div>
     </div>
     <details className="inspect-readings">
       <summary>Inspect readings</summary>
       <input type="range" min={0} max={times.length - 1} value={selectedIndex}
         aria-label={`${label} reading`} aria-valuetext={describe(selected, samples.get(selected)!)}
-        onChange={event => setInspectionIndex(Number(event.target.value))} />
-      <p>{describe(selected, samples.get(selected)!)}</p>
-      {stats.map(({ count, peak, average }, i) => <p key={series[i].label}>{series[i].label}: {count} samples · Average {value(average)} · Peak {value(peak)}</p>)}
+        onChange={event => setInspection(times[Number(event.target.value)])} />
+      <p>{date(selected)} {resolution > 0 && '· bucket start'}</p>
+      {series.map(({ label }, i) => {
+        const [, avg, low, high, coverage] = samples.get(selected)?.[i] ?? []
+        return <p key={label}><strong>{label}:</strong> {resolution && avg != null ? 'Average ' : ''}{value(avg)}
+          {low != null && high != null && ` · Min ${value(low)} · Max ${value(high)} · ${duration(coverage)} covered`}
+          {coverage === null && avg != null && ' · Legacy average (coverage unavailable)'}</p>
+      })}
     </details>
   </div>
 }

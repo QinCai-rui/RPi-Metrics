@@ -1,4 +1,5 @@
 from pathlib import Path
+from time import monotonic
 
 import psutil
 
@@ -19,6 +20,10 @@ class CPUCollector:
     def __init__(self):
         self.previous_total = None
         self.previous_cores = None
+        self.metadata = {}
+        self.metadata_due = 0
+        self.frequencies = None
+        self.frequency_due = 0
 
     @staticmethod
     def _usage(previous, current):
@@ -46,21 +51,30 @@ class CPUCollector:
             load = psutil.getloadavg()
         except (AttributeError, OSError, NotImplementedError):
             load = (None, None, None)
-        try:
-            frequencies = psutil.cpu_freq(percpu=True)
-        except (AttributeError, OSError, NotImplementedError):
-            frequencies = None
+        now = monotonic()
+        if now >= self.metadata_due or len(cores) != self.metadata.get("logical_cores"):
+            self.metadata = {
+                "per_core_scaling_governor": [scaling_governor(index) for index in range(len(cores))],
+                "logical_cores": len(cores),
+                "physical_cores": psutil.cpu_count(logical=False),
+            }
+            self.metadata_due = now + 60
+        if now >= self.frequency_due:
+            try:
+                frequencies = psutil.cpu_freq(percpu=True)
+            except (AttributeError, OSError, NotImplementedError):
+                frequencies = None
+            self.frequencies = [
+                {"current": f.current, "min": f.min or None, "max": f.max or None} for f in frequencies
+            ] if frequencies else None
+            self.frequency_due = now + 5
         return {
+            **self.metadata,
             "usage_percent": usage,
             "per_core_percent": per_core,
-            "per_core_scaling_governor": [scaling_governor(index) for index in range(len(cores))],
-            "logical_cores": psutil.cpu_count(logical=True),
-            "physical_cores": psutil.cpu_count(logical=False),
             "load_average": dict(zip(("1m", "5m", "15m"), load)),
-            "per_core_frequency_mhz": [
-                {"current": freq.current, "min": freq.min or None, "max": freq.max or None}
-                for freq in frequencies
-            ] if frequencies else None,
+            "per_core_frequency_mhz": self.frequencies,
+            "cpu_times": total._asdict(),  # independent baseline for durable readings
         }
 
 

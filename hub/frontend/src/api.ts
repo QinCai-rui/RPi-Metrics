@@ -32,44 +32,47 @@ export type Host = {
 }
 
 type NumberValue = number | null
-type Memory = { total_bytes: NumberValue; used_bytes: NumberValue; usage_percent: NumberValue }
+type Memory = { total_bytes: NumberValue; used_bytes: NumberValue; usage_percent: NumberValue; free_bytes?: NumberValue; available_bytes?: NumberValue }
 type Interface = {
-  type: string
-  is_up: boolean | null
-  upload_bytes_per_second: NumberValue
-  download_bytes_per_second: NumberValue
+  type: string; is_up: boolean | null; mtu_bytes?: NumberValue; link_speed_mbps?: NumberValue
+  mac_address?: string | null; ipv4_addresses?: string[]; ipv6_addresses?: string[]
+  upload_bytes_per_second: NumberValue; download_bytes_per_second: NumberValue
+  bytes_sent?: NumberValue; bytes_received?: NumberValue; packets_sent?: NumberValue; packets_received?: NumberValue
+  errors_in?: NumberValue; errors_out?: NumberValue; drops_in?: NumberValue; drops_out?: NumberValue
 }
-type DiskRate = { read_bytes_per_second: NumberValue; write_bytes_per_second: NumberValue }
-
+type DiskRate = {
+  read_bytes_per_second: NumberValue; write_bytes_per_second: NumberValue
+  read_bytes?: NumberValue; write_bytes?: NumberValue; read_count?: NumberValue; write_count?: NumberValue
+  read_time_ms?: NumberValue; write_time_ms?: NumberValue
+}
+type GPU = { bus: string; manufacturer?: string; model?: string; vendor_id?: string; device_id?: string; driver?: string }
 export type Collectors = {
-  cpu: { logical_cores: NumberValue; load_average: Record<string, NumberValue> } | null
+  cpu: { logical_cores: NumberValue; physical_cores?: NumberValue; load_average: Record<string, NumberValue>
+    per_core_percent?: NumberValue[]; per_core_scaling_governor?: (string | null)[]
+    per_core_frequency_mhz?: { current: NumberValue; min: NumberValue; max: NumberValue }[] | null } | null
   memory: { ram: Memory; swap: Memory } | null
   disk: {
-    filesystems: (Memory & { mountpoint: string })[]
+    filesystems: (Memory & { mountpoint: string; device?: string; filesystem?: string; mount_options?: string })[]
     io: Record<string, DiskRate> | null
   } | null
   network: { interfaces: Record<string, Interface> | null } | null
-  temperature: Record<string, { label: string; current_celsius: NumberValue }[]> | null
+  temperature: Record<string, { label: string; current_celsius: NumberValue; high_celsius?: NumberValue; critical_celsius?: NumberValue }[]> | null
   system: {
-    distribution: string | null
-    os: string | null
-    kernel: string | null
-    architecture: string | null
-    uptime_seconds: NumberValue
-    power_profile: { name: string } | null
+    distribution: string | null; os: string | null; kernel: string | null; architecture: string | null
+    uptime_seconds: NumberValue; boot_time?: string; power_profile: { name: string; source?: string } | null
+    hardware?: { cpu_model: string | null; manufacturer: string | null; model: string | null; gpus: GPU[] }
   } | null
 }
 export type Collector = keyof Collectors
 export type Snapshot = {
-  host: Host
-  summary: Record<string, NumberValue>
-  collectors?: Collectors
+  host: Host; summary: Record<string, NumberValue>; collectors?: Collectors; live_available: boolean
+  sampling?: { mode?: 'idle' | 'live'; process_cpu_percent?: NumberValue; process_rss_bytes?: NumberValue }
   freshness: Record<Collector, {
-    sampled_at?: string | null
-    interval_seconds?: NumberValue
-    age_seconds: NumberValue
-    status: 'current' | 'stale' | 'unavailable'
+    sampled_at?: string | null; interval_seconds?: NumberValue; age_seconds: NumberValue
+    status: 'current' | 'stale' | 'unavailable'; wall_ms?: NumberValue; cpu_ms?: NumberValue; throttle_reason?: string | null
   }>
 }
-export type Point = [string, NumberValue]
-export type History = { resolution: 'sample' | 'hour'; window_end: string; series: Record<string, Point[]> }
+// History times are epoch seconds; chart times are milliseconds.
+export type Point = [time: number, average: NumberValue, min?: NumberValue, max?: NumberValue, coverage?: NumberValue]
+export type History = { resolution_seconds: number; window_start: number; window_end: number; cursor: number | null
+  replace_from: number | null; series: Record<string, Point[]> }
