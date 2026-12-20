@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>How fleetmuster works · A guided tour</title>
+<style>
+:root{--ink:#152343;--slate:#4c5b74;--blue:#334cca;--ice:#eef2ff;--line:#d7dfed;--teal:#08766b;--mint:#84efd0;--night:#192950;--mono:ui-monospace,'Cascadia Code','Liberation Mono',monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#fff;font:17px/1.62 'Segoe UI',system-ui,sans-serif}
+a{color:var(--blue);text-underline-offset:4px}
+button,select{font:inherit;font-size:15px;color:inherit;background:white;border:1px solid #b6c2db;border-radius:9px;padding:9px 15px;cursor:pointer;font-weight:600}
+button:hover,select:hover{border-color:var(--blue);background:var(--ice)}
+:focus-visible{outline:3px solid #e8981b;outline-offset:4px}
+button[aria-pressed=true],.primary{background:var(--blue);color:white;border-color:var(--blue)}
+.primary:hover{background:#2337a9}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.bar,.shell{max-width:1260px;margin:auto;padding-inline:clamp(18px,4vw,60px)}
+.bar,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.bar{height:76px;font-size:14px;color:var(--slate)}
+.brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:22px;letter-spacing:-.9px;font-weight:750;text-decoration:none}
+.brand svg{width:31px}
+.shell{display:grid;grid-template-columns:195px minmax(0,1fr);gap:clamp(30px,5vw,90px)}
+nav{position:sticky;top:30px;align-self:start;margin-top:60px;display:grid;gap:4px;font-size:14px}
+nav a{display:flex;gap:12px;align-items:baseline;color:var(--slate);text-decoration:none;padding:10px 9px;border-radius:7px;font-weight:520}
+nav a span{font:12px var(--mono);opacity:.8}
+nav a:hover,nav a[aria-current]{color:var(--blue);background:var(--ice)}
+nav a[aria-current]{font-weight:700}
+nav small{padding:16px 9px;border-top:1px solid var(--line);margin-top:18px;color:var(--slate)}
+main{min-width:0;max-width:880px}
+section{padding:64px 0;border-bottom:1px solid var(--line);scroll-margin-top:10px}
+h1,h2,h3,p{margin:0 0 16px}
+h1,h2,h3{line-height:1.12;letter-spacing:-.045em;text-wrap:balance}
+h1{font-size:clamp(38px,5vw,68px);font-weight:730;letter-spacing:-.06em}
+h2{font-size:clamp(29px,3.2vw,43px)}
+h3{font-size:22px;letter-spacing:-.028em;margin-top:28px}
+p,li{max-width:73ch}
+.lead{font-size:clamp(18px,1.55vw,22px);color:var(--slate);line-height:1.5;max-width:64ch}
+small,.note,figcaption{font-size:14px;color:var(--slate);line-height:1.55}
+code,pre,.mono{font: .89em/1.55 var(--mono);overflow-wrap:anywhere}
+code{background:#edf1fa;padding:.12em .28em;border-radius:4px}
+figure{margin:28px 0 20px}
+.diagram{background:var(--night);color:white;border-radius:20px;overflow:hidden}
+.screen{background-image:radial-gradient(#748cff40 1px,transparent 1px);background-size:18px 18px;padding:20px 20px 10px}
+.screen svg{width:100%;display:block}
+.trace{stroke:var(--mint);stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.machine{fill:#263e74;stroke:#afc6ff;stroke-width:2.6;stroke-linejoin:round}
+.part{fill:#122347;stroke:#849fdf;stroke-width:1.8}
+.drawing text{fill:#fff;text-anchor:middle;font:600 17px system-ui}
+.drawing .sub{font:14px var(--mono);fill:#c0d1fa}
+.drawing .hi{fill:var(--mint);font:600 14px var(--mono)}
+.drawing .stage{transition:opacity .25s}
+.drawing .dim{opacity:.36}
+.stepper{display:flex;flex-wrap:wrap;gap:8px}
+.screen button{font-size:14px;color:#d6e2ff;border:1px solid #647ead;background:#1d325f;padding:7px 12px}
+.screen button[aria-pressed=true],.screen button:hover{color:var(--night);background:var(--mint);border-color:var(--mint)}
+.explain{padding:24px 28px;background:#112044}
+.explain h3{margin:0 0 9px;font-size:23px}
+.explain p{font-size:16px;margin:0;color:#d5e0ff;min-height:4.9em}
+.explain button{padding:7px 16px;color:var(--night);border:none}
+.explain .flex{margin-top:14px}
+.explain small{color:#bdd0fc}
+.box{margin:24px 0;padding:clamp(16px,3vw,30px);border-radius:16px;background:#f1f5fe}
+.box h3:first-child{margin-top:0}
+.box p:last-child,details p:last-child{margin-bottom:0}
+.notice{border-left:4px solid var(--teal);padding-left:18px;margin-top:25px}
+ol,ul{padding-left:24px}
+li{margin-bottom:13px;padding-left:6px}
+li::marker{font-weight:bold;color:var(--blue)}
+details{border-top:1px solid var(--line);padding:14px 0}
+details:last-of-type{border-bottom:1px solid var(--line)}
+summary{font-weight:650;cursor:pointer}
+summary::marker{color:var(--blue)}
+details[open] summary{margin-bottom:12px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:20px 0}
+td,th{border-bottom:1px solid var(--line);padding:12px 9px;text-align:left;vertical-align:top}
+th{color:var(--slate);font-weight:600}
+th:first-child,td:first-child{padding-left:0}
+tr:last-child td{border-bottom:none}
+.demo{margin:16px 0 0}
+.demo b{font-variant-numeric:tabular-nums}
+#cycles{display:grid;gap:11px;margin:24px 0 14px}
+.cycle{display:grid;grid-template-columns:126px 1fr 82px;gap:12px;align-items:center;font-size:14px}
+.cycle b{text-align:right;font-size:13px}
+.marks{min-width:0;height:24px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cbd6f0}
+.marks i{display:block;height:17px;width:2px;background:var(--blue);border-radius:1px}
+.marks i:only-child{margin-right:auto}
+.cycle:last-child .marks i{background:var(--teal);width:4px}
+input[type=range]{width:100%;accent-color:var(--blue);margin:20px 0}
+output{font-weight:680;color:var(--blue);font-variant-numeric:tabular-nums}
+#minute{height:92px;border-bottom:2px solid var(--ink);position:relative;margin:28px 0 8px;background:repeating-linear-gradient(90deg,#d8e1f5 0 1px,transparent 1px 16.6667%)}
+#busy{height:100%;background:#566fe6;border-radius:5px 5px 0 0}
+#mean{position:absolute;left:0;right:0;border-top:3px dashed #08766b}
+#minute small{position:absolute;right:0;top:-24px;color:var(--teal);font-weight:650}
+#math{font:16px var(--mono);color:var(--teal);margin:16px 0}
+pre{background:#172749;border-radius:12px;padding:20px;color:#e6eeff;overflow-x:auto;white-space:pre;tab-size:4;font-size:14px}
+select{max-width:100%;font-size:15px}
+#file{display:block;margin:20px 0 8px;color:var(--slate)}
+footer{padding:32px 0 70px}
+@media(max-width:900px){.shell{display:block}nav{position:sticky;top:0;margin:0;display:flex;overflow:auto;background:white;z-index:4;padding:9px 0;border-bottom:1px solid var(--line);scrollbar-width:thin}nav a{white-space:nowrap;padding:7px 12px}nav small,nav a span{display:none}section{scroll-margin-top:52px;padding:40px 0}.bar{height:60px}}
+@media(max-width:610px){body{font-size:16px}.bar>span{font-size:12px}.screen{padding:12px 6px}.screen .stepper{gap:5px;justify-content:center}.screen button{font-size:12px;padding:6px 7px}.explain{padding:19px}.explain h3{font-size:20px}.explain p{min-height:0}.cycle{grid-template-columns:91px 1fr 58px;gap:6px;font-size:12px}.cycle b{font-size:12px}.marks i{width:1px}.drawing text{font-size:23px}.drawing .sub,.drawing .hi{font-size:20px}th,td{padding:9px 4px;font-size:13px}button{padding:8px 10px;font-size:14px}.brand{font-size:19px}.brand svg{width:25px}.box .stepper button{flex:auto}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{nav,button,header{display:none}.shell{display:block}section{padding:20px 0}figure,.box{break-inside:avoid}.diagram,pre{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="#tour"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#304bda"/>
+  <g fill="none" stroke="white" stroke-width="2.2" stroke-linejoin="round"><rect x="6" y="7" width="20" height="7" rx="2"/><rect x="6" y="18" width="20" height="7" rx="2"/></g>
+  <path d="M10 10.5h4m-4 11h4" stroke="white" stroke-width="2" stroke-linecap="round"/>
+</svg> fleetmuster</a><span>Project guide · Offline</span></div></header>
+<div class="shell">
+<nav aria-label="Chapters">
+<a href="#tour" aria-current="location"><span>01</span>The journey</a>
+<a href="#fleet"><span>02</span>Your machines</a>
+<a href="#ssh"><span>03</span>Adding a host</a>
+<a href="#sampling"><span>04</span>Live sampling</a>
+<a href="#history"><span>05</span>Saved history</a>
+<a href="#access"><span>06</span>Who sees what</a>
+<a href="#failures"><span>07</span>When things fail</a>
+<a href="#code"><span>08</span>Read the code</a>
+<small>Agent 1.1.1<br>December 2026<br><br>Examples run in this page. They never contact your fleet.</small>
+</nav>
+<main>
+<section id="tour">
+<h1>How fleetmuster works</h1>
+<p class="lead">Each Linux machine measures its own activity. One computer, the hub, asks each machine for its latest readings and keeps the history. Your browser talks only to the hub.</p>
+<figure>
+<div class="diagram">
+<div class="screen">
+<div class="stepper" id="path" role="group" aria-label="Follow a CPU reading"><button aria-pressed="true">1 · Measure</button><button>2 · Fetch</button><button>3 · Display</button><button>4 · Save</button></div>
+<svg class="drawing" viewBox="0 0 760 250" role="img" aria-label="The Pi measures CPU. The hub reads it through SSH, serves it to the browser and writes history to SQLite.">
+<defs>
+<pattern id="pins" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.65" fill="#f9cc78"/></pattern>
+<pattern id="grill" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M2 0v5" stroke="#6b88c5" stroke-width="2"/></pattern>
+</defs>
+<g class="stage">
+<text x="113" y="40">pi5-trixie</text>
+<g transform="translate(36 75)">
+<rect class="machine" width="150" height="99" rx="10" style="fill:#1b625e;stroke:#9fead8"/>
+<rect x="15" y="7" width="100" height="12" fill="url(#pins)"/>
+<g fill="#12334a" stroke="#a3ead2" stroke-width="2"><circle cx="8" cy="9" r="3"/><circle cx="8" cy="90" r="3"/><circle cx="141" cy="9" r="3"/><circle cx="141" cy="90" r="3"/></g>
+<path d="M15 35h25l12 12m-34 26h23l18-18m5-27v-8m8 45v21m7-30h32l14 14m-44-20h21l20-20" stroke="#58ae99" stroke-width="2" fill="none"/>
+<g class="part"><rect x="42" y="32" width="42" height="40" rx="3"/><rect x="9" y="44" width="18" height="20"/><rect x="118" y="18" width="36" height="26"/><rect x="118" y="52" width="36" height="30"/><rect x="22" y="86" width="20" height="16"/><rect x="80" y="86" width="18" height="16"/></g>
+<path class="trace" d="M47 54h7l5-10 7 18 5-8h8"/>
+<path d="M128 23h24v16h-24zm0 35h24v17h-24z" fill="url(#grill)"/>
+</g><text class="sub" x="112" y="210">Agent</text><text x="112" y="233" class="hi">CPU 25%</text>
+</g>
+<g class="stage dim">
+<text x="380" y="40">fedora-t2mba</text>
+<path class="trace" d="M289 107h-85l7-6m-7 6 7 6M204 143h85l-7-6m7 6-7 6"/>
+<text class="hi" x="246" y="94">SSH</text><text class="hi" x="246" y="168">25%</text>
+<g transform="translate(306 77)">
+<rect class="machine" width="148" height="96" rx="8"/>
+<rect class="part" x="10" y="10" width="128" height="34" rx="4"/><rect class="part" x="10" y="52" width="128" height="34" rx="4"/>
+<path class="trace" d="M22 27h14m-14 42h14"/><g fill="#84efd0"><circle cx="121" cy="27" r="3"/><circle cx="121" cy="69" r="3"/></g><path fill="url(#grill)" d="M50 17h50v19H50zm0 42h50v19H50z"/>
+</g><text class="sub" x="380" y="210">Hub</text>
+</g>
+<g class="stage dim">
+<text x="644" y="40">Browser</text>
+<path class="trace" d="M552 107h-83l7-6m-7 6 7 6M469 143h83l-7-6m7 6-7 6"/>
+<text class="hi" x="510" y="94">HTTP</text><text class="hi" x="510" y="168">25%</text>
+<rect class="machine" x="570" y="72" width="150" height="101" rx="8"/>
+<rect class="part" x="578" y="81" width="134" height="83" rx="4"/>
+<path d="M578 97h134" stroke="#849fdf"/>
+<path d="M587 89h4m4 0h4m4 0h4" stroke="#afc6ff" stroke-width="3"/>
+<path class="trace" d="M588 147l13-10 9 4 13-24 14 31 16-10 11 3 12-15 10 10 15-3"/>
+<circle fill="#84efd0" cx="701" cy="133" r="4"/>
+<path class="machine" d="M560 173h170l-10 9H570z"/>
+<text class="sub" x="644" y="210">Dashboard</text>
+</g>
+<g class="stage dim"><path class="trace" d="M454 169l19 22v23h-21l6-6m-6 6 6 6"/><text x="380" y="236" class="hi">SQLite</text></g>
+</svg>
+</div>
+<div class="explain">
+<div aria-live="polite"><h3 id="stepTitle"></h3><p id="stepText"></p></div>
+<div class="flex"><small id="stepNumber"></small><button id="next">Next step</button></div>
+</div></div>
+<figcaption>Follow one example reading. The hub requests readings from the Pi. The browser requests them from the hub.</figcaption>
+</figure>
+<p class="notice"><strong>Why the first reading can look old.</strong> The hub returns its most recent copy straight away. The request also wakes a background task that fetches a newer copy. The next browser refresh can pick it up.</p>
+</section>
+
+<section id="fleet">
+<h2>Where the software runs</h2>
+<p class="lead">In your preview, the hub runs in a Podman container on <strong>fedora-t2mba</strong>. It monitors six hosts. A host is one machine or container with its own entry in the dashboard.</p>
+<table><thead><tr><th>Dashboard name</th><th>What it measures</th><th>How the hub reaches it</th></tr></thead><tbody>
+<tr><td>localhost</td><td>Fedora and its mounted filesystems on fedora-t2mba</td><td>Direct HTTP to the native agent on port 7070</td></tr>
+<tr><td>cubie-a7a<br>pi5-trixie</td><td>Two ARM boards running Armbian and Debian</td><td>SSH over Tailscale, using private addresses</td></tr>
+<tr><td>pi02w-trixie</td><td>The Pi Zero at 192.168.31.14</td><td>SSH over the local network</td></tr>
+<tr><td>lab-1, lab-2</td><td>Two Debian test containers on fedora-t2mba</td><td>Separate SSH ports 2201 and 2202</td></tr>
+</tbody></table>
+<p>The <code>cf-*</code> aliases helped verify the two boards during setup. The hub connects directly to their Tailscale addresses. It does not run the Cloudflare commands from your personal SSH configuration.</p>
+<details><summary>Why does 127.0.0.1 work on every machine?</summary><p>That address means “back to me” in the network where a connection starts. In a browser on fedora-t2mba, <code>127.0.0.1:8180</code> reaches the preview hub. Its Podman container shares Fedora’s network, so the hub can reach the laptop’s agent at <code>127.0.0.1:7070</code>. For a Pi, the SSH server on the Pi opens the connection to that same address. It reaches the Pi’s own agent.</p></details>
+<details open><summary>Why did localhost change from Debian to Fedora?</summary>
+<p>The agent used to run inside a Debian container. It now runs directly on fedora-t2mba, so it reports Fedora and the laptop’s mounted filesystems. The hub can stay in Podman because the agent does the measuring.</p>
+<p>The two lab agents still run inside Debian containers. If Linux lists no physical mounts there, the agent checks the container’s root filesystem, <code>/</code>. Its usage tells you how full the storage behind that mount is, not how many bytes the container alone uses. For overlay filesystems the agent omits mount options because they can reveal private directory paths on the laptop.</p></details>
+<details><summary>Can the hub run by itself?</summary><p>Yes. On first setup, <code>fleetmuster-hub init --hub-only</code> creates an administrator and skips the local agent check. Regular <code>init</code> checks the local agent’s health and adds localhost. Both modes use the same hub. You can add SSH hosts to either one. Running initialization again preserves an existing installation.</p><p>The usual hub port is 8080. The preview uses 8180. The hub serves the built React dashboard and its data API from the same origin.</p></details>
+</section>
+
+<section id="ssh">
+<h2>How a Pi joins the fleet</h2>
+<p class="lead">The hub needs to recognize the Pi. The Pi also needs to recognize the hub. SSH uses a different key for each direction.</p>
+<div class="box"><div class="stepper" id="keys" role="group" aria-label="SSH identity"><button>How the hub knows the Pi</button><button>How the Pi knows the hub</button></div><h3 id="keyTitle"></h3><p id="keyText" aria-live="polite"></p></div>
+<ol>
+<li><strong>Choose an account.</strong> An admin enters the host address, port and SSH user. The hub can generate an Ed25519 key or import a supported unencrypted private key. You add its public half to the account’s <code>~/.ssh/authorized_keys</code>.</li>
+<li><strong>Check the Pi’s identity.</strong> The hub asks for a host fingerprint before offering a login key. Compare it with a trusted console or a previously verified connection. After you confirm it, the hub checks the same fingerprint on each new connection.</li>
+<li><strong>Test the login.</strong> A fixed detection script reads the distribution, CPU architecture, account privileges, service manager and Python version. Save the connection alone or continue to installation.</li>
+<li><strong>Install the agent.</strong> The hub sends the bundled Python source and a per-host activity token through SSH. A script prepares a release inside <code>~/.fleetmuster</code> with its own Python environment. It uses uv or venv and pip. The account needs Python 3.11 or later and package access.</li>
+<li><strong>Check startup.</strong> The agent listens on loopback port 7070. The installer checks the running process and its reported version. Each poller can now reuse its SSH connection to fetch metrics.</li>
+</ol>
+<details><summary>What happens after an update or reboot?</summary><p>The gear beside a host opens the update controls. The installer locks the installation directory, checks the source and token against a checksum, and leaves a healthy identical release running. For changes it prepares the new version first, switches a link called <code>current</code> and tries to restore the old version if startup fails.</p><p>The three boards use systemd user services. Their startup follows the account’s login and linger settings. The lab containers run detached processes. After a reboot, run installation again to restart a detached agent. The installer accepts root and ordinary accounts and never asks for sudo.</p></details>
+<details><summary>What can someone do with the saved key?</summary><p>A private key can grant shell access as the chosen account. Use a dedicated account with only the permissions it needs. Fleetmuster exposes fixed setup operations and metric reads. The dashboard has no general terminal.</p><p>The hub encrypts private keys and activity tokens with Fernet before writing them to SQLite. It uses an external master key if configured, otherwise a file called <code>master.key</code> readable only by the hub owner. Protect and back up that key separately. A copy of the full default data directory can include both the database and its decryption key.</p></details>
+</section>
+<section id="sampling">
+<h2>What opening a tab changes</h2>
+<p class="lead">Each collector runs on its own timer. In live mode the agent checks CPU every second, temperature every two seconds and disk usage every 15 seconds. Two consecutive dashboard updates can show different CPU readings but the same temperature.</p>
+<div class="box">
+<div class="flex"><strong>Two minutes on pi5-trixie</strong><div id="mode" class="stepper" role="group" aria-label="Dashboard visibility"><button>Idle</button><button>In view</button></div></div>
+<div id="cycles" class="demo"></div>
+<p class="note">Each tick is a scheduled attempt. The last row shows when the hub takes a reading for history. This example assumes steady operation, no errors and no throttling.</p>
+<p id="modeText" aria-live="polite"></p>
+</div>
+<p>On the fleet page, the browser watches which rows are on screen. About once a second it asks for updates for up to 128 visible hosts in one request. It also refreshes the full list about every 15 seconds. On a resource page, it requests live readings just for that host. Selecting a saved time range changes the chart while current readings stay live.</p>
+<h3>How the agent knows when to slow down</h3>
+<p>A visible page renews a four-second window in the hub. During that window the hub includes a secret activity token with its requests. The agent checks the token and grants five seconds of fast sampling. Each valid request extends that time.</p>
+<p>Scroll a host out of view, hide the tab or close the browser and the renewals stop for that view. If nobody else is watching, the agent usually returns to idle within about nine seconds. A standalone installation needs a matching token on both sides. Managed SSH installation sets it for you.</p>
+<details><summary>Which requests would I see in the browser?</summary>
+<p>Open the Network panel in the dashboard tab. Filter by <code>/api/v1/</code>. The URL tells you which question the browser is asking. Here <code>{id}</code> stands for the host’s stable ID.</p>
+<ul><li><code>GET /api/v1/hosts</code> asks which hosts you can see and retrieves their summaries.</li>
+<li><code>POST /api/v1/hosts/live</code> sends the list of visible host IDs and renews live collection for those you can access.</li>
+<li><code>POST /api/v1/hosts/{id}/metrics/live</code> renews a single host and returns the latest snapshot available to your role.</li>
+<li><code>GET /api/v1/hosts/{id}/history?hours=6</code> reads six hours of saved chart data.</li></ul>
+<p>The hub separately sends <code>GET /api/v1/metrics</code> to the agent. That request originates on the hub, so it never appears in the browser’s Network panel.</p></details>
+<details><summary>What does each collector actually read?</summary>
+<ul><li><b>CPU.</b> Linux counts time spent working, idle and waiting for I/O. The agent compares two readings, subtracts idle and I/O wait, and avoids double-counting guest time. It also reads per-core usage, frequencies and load averages.</li>
+<li><b>Memory.</b> RAM and swap have separate totals, available or free space, and percentages.</li>
+<li><b>Storage.</b> Each accessible filesystem reports capacity and usage. The overview shows the fullest filesystem. Disk I/O comes from separate read and write counters.</li>
+<li><b>Network.</b> The agent divides the change in bytes by elapsed time. A counter increasing by 3 MiB over two seconds gives 1.5 MiB/s. The overview excludes virtual and loopback interfaces. Network details list them separately.</li>
+<li><b>Temperature.</b> The agent groups readings by sensor name. The overview shows the highest current reading. If the machine exposes no supported sensors, the value stays blank.</li>
+<li><b>System.</b> Linux and Python supply the hostname, distribution, kernel, architecture, boot time and uptime. Hardware details also use Linux device information. Available fields vary by machine.</li></ul>
+</details>
+<details><summary>Why can one reading be missing or slow?</summary><p>CPU usage and transfer rates need a previous reading. The first sample gives a baseline. When a counter resets or a collector fails, the agent may report no value. Zero would incorrectly imply that the machine was idle.</p><p>The agent tracks how much processor time each collector takes. Three consecutive live readings above 2% of the target interval trigger a slowdown for that collector. For a one-second collector, that is over 20 ms each time. The target becomes five seconds for about a minute, and continued overruns extend it. Collection health shows the timing and reason.</p></details>
+</section>
+<section id="history">
+<h2>Why two charts disagree</h2>
+<p class="lead">A CPU can reach 100% on the live chart and average 16.7% for the minute. Both readings can be right.</p>
+<div class="box">
+<div class="flex"><label for="seconds"><b>Time at full CPU usage</b></label><output id="secondsLabel" for="seconds"></output></div>
+<input type="range" min="0" max="60" value="10" id="seconds" aria-label="Seconds at full CPU usage">
+<div id="minute" role="img" aria-label="Busy portion of a minute and its average"><div id="busy"></div><div id="mean"></div><small>Dashed line = average</small></div>
+<div class="flex"><small>0 seconds</small><small>60 seconds</small></div>
+<div id="math" aria-live="polite"></div>
+<p>Drag the slider. Blue shows the time spent fully busy. The CPU stays idle for the remaining seconds. This example assumes two saved counter readings exactly one minute apart.</p>
+</div>
+<h3>The live trace lives in your tab</h3>
+<p>React holds about two minutes of confirmed samples for the selected host. It skips repeated timestamps and ages old points out of the chart. Switching resource pages for the same host can reuse the trace. Switching hosts starts a separate view. Reloading loses that tab’s temporary trace.</p>
+<h3>Saved history lives on the hub</h3>
+<p>About once a minute, the hub compares cumulative CPU and network counters with the previous saved observation. That captures work across the interval even if the final second happened to be quiet. For values such as RAM usage it uses the reading at the end of the interval as an estimate.</p>
+<p>The hub records the first observation immediately. It normally writes later observations in groups of five and flushes pending data on a clean shutdown. That limits database writes. Saved charts can trail the live page by several minutes. An abrupt stop can lose the pending group.</p>
+<details><summary>How does the hub handle a Pi with the wrong time?</summary>
+<p>Imagine the hub receives a reading at 14:00:00. The Pi thinks it is noon. Its sampler says the CPU reading is three seconds old. The hub plots it at <b>13:59:57</b> using its own clock.</p>
+<p>The agent measures age with a timer that keeps advancing when the wall clock changes. If age is missing, the hub subtracts the collector time from the agent’s response time. A repeated source timestamp keeps its previous position. This approach can still include a small network delay.</p></details>
+<details><summary>What does a point on a 90-day chart represent?</summary>
+<p>The hub keeps detailed observations for seven days and hourly summaries for 90 days. For recent data it groups readings into one, five or fifteen minutes depending on the range. Older queries use one-hour groups or six-hour groups for ranges longer than 14 days.</p>
+<p>Each summary tracks how much time it covers. Ten seconds at 80% and fifty at 20% average 30%, since the lower reading lasted longer. The chart also shows recorded minimums and maximums. A brief live spike can disappear from those saved values. Older databases may contain averages without durations. The chart labels these separately.</p>
+<p>Open <b>Inspect readings</b> to see values and coverage. Drag across a saved chart to zoom. A rolling window asks the server for changes and replaces overlapping points near the end.</p></details>
+<details><summary>What is inside SQLite?</summary>
+<p>SQLite keeps tables in a file called <code>hub.sqlite3</code>. The <code>hosts</code> table includes each host’s stable ID, last saved snapshot and contact time. <code>metric_samples</code> holds individual observations. <code>metric_weighted_hourly</code> holds totals weighted by time, coverage and extremes. Earlier summaries remain in <code>metric_hourly</code>.</p>
+<p>Other tables store users, sessions, host grants, SSH configuration, encrypted credentials and audit events. Startup applies numbered schema changes in a transaction. The preview uses a migrated copy of the earlier database. SQLite’s backup operation includes committed changes that may still be in its write-ahead log.</p></details>
+</section>
+<section id="access">
+<h2>Who sees what</h2>
+<p class="lead">A role decides what details you can see. A host grant decides which machines you can read. The hub checks both before returning data.</p>
+<div class="box">
+<div class="flex"><label for="role">Try a role</label><select id="role"><option>Guest</option><option>Viewer</option><option>Operator</option><option>Admin</option></select>
+<label><input id="grant" type="checkbox" checked> Granted pi5-trixie</label></div>
+<pre id="result" aria-live="polite"></pre>
+<p class="note">Illustrative results for one host. These controls do not change anyone’s permissions.</p>
+</div>
+<p>Viewers and operators currently have the same monitoring access. Guests see assigned display names and aggregate readings. Their responses omit the observed hostname, hardware and interface details. A host’s display name can itself reveal its identity, so choose it with guests in mind.</p>
+<p>Admins manage users, grants and SSH keys. They can see the host inventory for granting access. They still need a grant to read a host’s metrics. New hosts go to the admin who added them. Other users need explicit grants.</p>
+<details><summary>Which secret goes where?</summary><p><b>Browser to hub.</b> The hub checks the password against an Argon2 hash. It issues a random session cookie valid for seven days and stores a hash of that session token. The browser sends the cookie automatically. Requests that change state or renew live mode require a custom header. Logging out revokes the current session.</p>
+<p><b>Hub to SSH server.</b> The hub checks the host fingerprint and uses a private key to prove its identity. Your browser never needs to receive that saved private key.</p>
+<p><b>Hub to agent.</b> The activity token enables faster sampling for loopback requests. The agent’s metrics endpoint can still return readings without that token. Keeping it on loopback limits who can reach it. Other processes on the same host may still be able to read it.</p></details>
+<details><summary>What does removing a host do?</summary><p>Renaming keeps its ID and history. Removing it stops monitoring, removes its grants and SSH connection settings, and archives its history in SQLite. The agent and authorized public key remain on the remote machine. Revoke access there separately when retiring it.</p></details>
+</section>
+<section id="failures">
+<h2>When one Pi stops answering</h2>
+<p class="lead">The hub runs a separate polling task for each host. Each task has its own cached snapshot, live timer, pending history and retry schedule.</p>
+<div class="box"><div class="stepper" id="failure" role="group" aria-label="Simulate a connection failure"><button>Connected</button><button>Drop SSH</button><button>Reconnect</button></div>
+<table><thead><tr><th>Host</th><th>Status</th><th>Last CPU</th><th>Last contact</th></tr></thead><tbody id="outage"></tbody></table>
+<p id="outageText" aria-live="polite"></p></div>
+<p>A host with no successful contact yet is <b>unavailable</b>. Once it has a reading, a failed refresh makes it <b>stale</b>. The fleet overview hides stale usage bars. The host page can still show the last reading with a warning. Even when the host is online, a single collector can be stale.</p>
+<details><summary>What if SSH works but there are no readings?</summary><p>Testing the SSH account checks login and system details. Reading metrics also needs permission to forward TCP connections and an agent answering on the remote loopback port. Check the host’s error in the fleet overview. An incompatible response can mean the agent needs an update. A fingerprint mismatch needs independent verification before reconnecting.</p></details>
+<details><summary>What happens when the hub restarts?</summary><p>The hub reads active host records and their last saved snapshots. It starts a new task for each host. The saved snapshot remains stale until a new fetch succeeds. Each task reopens its connection as needed. Sessions, grants and saved history survive when the hub uses the same data directory and master key.</p></details>
+<details><summary>Does the hub draw a line across an outage?</summary><p>When two observations are over 150 seconds apart or boot time changes, the hub avoids treating the gap as a continuous interval for CPU and network rates. The chart breaks lines at missing values and long gaps. It does not assume an offline machine used zero CPU.</p></details>
+</section>
+<section id="code">
+<h2>Find it in the code</h2>
+<p class="lead">Pick an action to see the part of the project that handles it. Each excerpt is a snapshot from the working tree. Line numbers may move as the project changes.</p>
+<label for="source">Action </label><select id="source"></select>
+<div id="file" class="mono"></div>
+<p id="purpose"></p><pre id="excerpt" tabindex="0"></pre>
+<details><summary>How does the project become a running dashboard?</summary><p>Bun installs the frontend packages. TypeScript checks the React code and Vite bundles it into browser files. The hub’s Python application uses FastAPI for the data endpoints and serves those files through Uvicorn. React chooses a host and resource from the URL. Studio and Terminal use the same data. The browser saves the theme preference locally.</p>
+<p>The hub container bundles the dashboard and agent source so it can provision machines. Compose keeps hub data in a volume. A native standalone agent runs separately. The agent container also runs separately and can only measure what its environment exposes.</p></details>
+<details><summary>Which tests catch regressions?</summary>
+<p>The agent tests cover sampling, hardware and power profiles. Hub tests cover login, grants, clocks, history and migrations. SSH tests exercise host key rejection, reconnection and forwarding. Installer tests check recovery and service conflicts. The frontend tests cover filtering, links, empty fleets and chart data.</p>
+<p>The GitHub Actions workflow in <code>.github/workflows/fleetmuster.yml</code> runs Python tests on 3.11 and 3.13, tests and builds the dashboard, and builds both container images. The local integration run also exercised three physical boards and two SSH containers. Automated tests do not require access to those machines.</p></details>
+<details><summary>Which files should I open next?</summary><p>The links below point to the neighboring project files and work when this page stays in the repository. The rest of the guide works if you move it.</p>
+<ul><li><a href="../hub/README.md">Hub setup and operations</a></li><li><a href="../agent/README.md">Agent metrics</a></li><li><a href="fleetmuster-benchmark.md">Performance measurements</a></li><li><a href="../hub/backend/fleetmuster_hub/db.py">Database tables</a></li><li><a href="../hub/frontend/src/Graph.tsx">Drawing and inspecting charts</a></li></ul></details>
+</section>
+<footer class="flex"><small>fleetmuster · Offline project guide</small><a href="#tour">Back to the first reading ↑</a></footer>
+</main></div>
+<script>
+const el=id=>document.getElementById(id)
+function choose(id,show,initial=0){
+ const buttons=[...el(id).querySelectorAll('button')]
+ const select=i=>{buttons.forEach((b,n)=>b.setAttribute('aria-pressed',String(i===n)));show(i)}
+ buttons.forEach((b,i)=>b.onclick=()=>select(i))
+ select(initial)
+ return select
+}
+const journey=[
+ ['The Pi measures its own CPU','A small Python program called the agent reads Linux CPU counters. Suppose the processor spent one second working out of four seconds of total CPU time. The agent calculates 25% and keeps that reading in memory.'],
+ ['The hub asks for a copy','A background task on fedora-t2mba sends an HTTP request through SSH. The Pi’s SSH server connects to the agent on the Pi itself. The agent replies with a snapshot including 25% CPU and the age of the reading.'],
+ ['The browser draws the reading','Your tab asks the hub for pi5-trixie. After checking your access, the hub sends its cached copy. React displays 25% and adds a point to the live trace if the reading is new and live sampling is confirmed.'],
+ ['The hub saves a longer view','About once a minute the hub compares CPU counters with its last history observation. It saves that interval’s usage in SQLite. A single live frame at 25% cannot tell you the average for the whole minute.']
+]
+let step
+const go=choose('path',i=>{
+ step=i
+ document.querySelectorAll('.stage').forEach((g,n)=>g.classList.toggle('dim',n>i))
+ ;[el('stepTitle').textContent,el('stepText').textContent]=journey[i]
+ el('stepNumber').textContent='Step '+(i+1)+' of 4'
+ el('next').textContent=i===3?'Start again':'Next step →'
+})
+el('next').onclick=()=>go((step+1)%4)
+choose('keys',i=>{
+ el('keyTitle').textContent=i?'The hub proves it has the private key':'The Pi presents its host key'
+ el('keyText').textContent=i?'The Pi has the hub’s public key on its list of allowed logins. The hub signs a challenge with the matching private key. The Pi checks the signature. The private key stays with the hub.':'The fingerprint is a short, recognizable digest of the Pi’s public host key. Checking it against a source you trust helps you catch a wrong address or a different server before you authenticate.'
+})
+choose('mode',i=>{
+ el('cycles').replaceChildren()
+ for(const [label,idle,live] of [['CPU',30,1],['Memory',30,1],['Network',30,1],['Disk',60,15],['Temperature',60,2],['System',120,120],['Hub fetch',60,1],['History',60,60]]){
+  const interval=i?live:idle
+  const row=document.createElement('div');row.className='cycle'
+  row.innerHTML='<span>'+label+'</span><div aria-hidden="true" class="marks">'+'<i></i>'.repeat(120/interval)+'</div><b>'+interval+' s</b>'
+  row.children[1].style.width=(100*(120-interval)/120 || 1)+'%'
+  el('cycles').append(row)
+ }
+ el('modeText').textContent=i?'The hub fetches about 120 snapshots in two minutes. The Pi checks temperature 60 times and disk usage eight times. The hub still takes only two observations for history.':'With no viewers, the Pi checks CPU four times, temperature twice and disk usage twice in two minutes. The hub usually fetches just two snapshots in that time.'
+},1)
+el('seconds').oninput=()=>{
+ const s=Number(el('seconds').value),percent=s*100/60
+ el('secondsLabel').textContent=s+' of 60 seconds'
+ el('busy').style.width=percent+'%'
+ el('mean').style.bottom=percent+'%'
+ el('math').textContent=s+' ÷ 60 × 100 = '+percent.toFixed(1)+'% average'
+}
+el('seconds').oninput()
+function access(){
+ const role=el('role').value
+ const lines=['pi5-trixie     CPU 25%     RAM 36%','Saved charts   Available']
+ if(role!=='Guest')lines.push('Hardware       ARM64','Interfaces     Individual counters')
+ if(role==='Admin')lines.push('Host settings  SSH and agent updates')
+ el('result').textContent=el('grant').checked?lines.join('\n'):'Hidden from your fleet\nDirect metrics request returns 404'+(role==='Admin'?'\nYou can still manage grants.':'')
+}
+el('role').onchange=el('grant').onchange=access
+access()
+choose('failure',i=>{
+ el('outage').innerHTML='<tr><td>pi5-trixie</td><td>'+['Online','Stale','Online'][i]+'</td><td>'+['25%','25% (old)','18%'][i]+'</td><td>'+['12:00:00','12:00:00','12:00:31'][i]+'</td></tr><tr><td>cubie-a7a</td><td>Online</td><td>'+[12,16,11][i]+'%</td><td>'+['12:00:00','12:00:15','12:00:31'][i]+'</td></tr>'
+ el('outageText').textContent=['Both tasks are receiving readings. Drop SSH to see what happens when the Pi’s connection breaks.','The Pi’s last value stays in the cache. Only its retry delay increases, roughly doubling with some randomness up to five minutes. Opening more tabs cannot force immediate retries. The Cubie continues to update.','On a successful retry the hub verifies the Pi’s key, reconnects and replaces the stale snapshot. The delay resets. The Cubie kept its own connection throughout.'][i]
+})
+const sources=[
+  [
+    "Calculate CPU usage",
+    "agent/metrics/cpu.py · line 29",
+    "The collector compares two sets of counters. A negative difference or a missing starting point makes the percentage unknown.",
+    "def _usage(previous, current):\n    if previous is None or previous._fields != current._fields:\n        return None\n    delta = {name: getattr(current, name) - getattr(previous, name)\n             for name in current._fields}\n    if any(value < 0 for value in delta.values()):\n        return None\n    total = sum(delta.values()) - delta.get(\"guest\", 0) - delta.get(\"guest_nice\", 0)\n    idle = delta.get(\"idle\", 0) + delta.get(\"iowait\", 0)\n    if total <= 0:\n        return None\n    return round(max(0.0, min(100.0, 100 * (total - idle) / total)), 1)"
+  ],
+  [
+    "Choose a sampling interval",
+    "agent/metrics/sampler.py · line 22",
+    "Each pair gives the idle and live intervals in seconds. Separate timers let the agent check CPU frequently while leaving slow hardware queries alone.",
+    "DEFAULT_INTERVALS = {\n    \"cpu\": (30, 1), \"memory\": (30, 1), \"network\": (30, 1),\n    \"disk\": (60, 15), \"temperature\": (60, 2), \"system\": (120, 120),\n}"
+  ],
+  [
+    "Find a container’s disk",
+    "agent/metrics/disk.py · line 7",
+    "The agent first asks for physical mounts. Only if that list is empty does it search all mounts for the root filesystem. It skips mounts it cannot read.",
+    "partitions = psutil.disk_partitions(all=False)\nif not partitions:\n    # Container overlay roots are filtered out of the physical mount list.\n    partitions = [p for p in psutil.disk_partitions(all=True) if p.mountpoint == \"/\"]\n\nfor partition in partitions:\n    try:\n        usage = psutil.disk_usage(partition.mountpoint)\n    except OSError:\n        continue"
+  ],
+  [
+    "Read a snapshot",
+    "agent/main.py · line 33",
+    "A loopback request carrying the right token extends fast sampling. The function then returns the latest readings from memory.",
+    "def get_metrics(request: Request):\n    sampler = request.app.state.sampler\n    token = getattr(request.app.state, \"activity_token\", b\"\")\n    if (token and request.client and request.client.host in {\"127.0.0.1\", \"::1\"}\n            and hmac.compare_digest(request.headers.get(\"X-Fleetmuster-Activity\", \"\").encode(), token)):\n        sampler.keep_active(seconds=5)\n    return sampler.snapshot()"
+  ],
+  [
+    "Find visible hosts",
+    "hub/frontend/src/Fleet.tsx · line 49",
+    "IntersectionObserver tells React which fleet rows enter or leave the visible area. The browser keeps a set of their IDs.",
+    "const observer = new IntersectionObserver(entries => {\n  for (const entry of entries) {\n    const id = (entry.target as HTMLElement).dataset.host!\n    if (entry.isIntersecting) visibleHosts.add(id)\n    else visibleHosts.delete(id)\n  }\n})\nlist.current.querySelectorAll('[data-host]').forEach(row => observer.observe(row))\nreturn () => { observer.disconnect(); visibleHosts.clear() }"
+  ],
+  [
+    "Ask for fresh readings",
+    "hub/frontend/src/main.tsx · line 191",
+    "The browser switches between a full fleet refresh and a smaller update for visible rows. A full refresh also discovers newly granted hosts.",
+    "const ids = pathname === '/' ? Array.from(visibleHosts.current).slice(0, 128) : []\nif (!ids.length && performance.now() < nextFull) { timer = setTimeout(refresh, 1000); return }\nloading = true\nconst partial = ids.length > 0 && performance.now() < nextFull\nconst request = partial\n  ? api<Host[]>('/hosts/live', { signal: controller.signal, method: 'POST', body: JSON.stringify(ids) })\n  : api<Host[]>('/hosts', { signal: controller.signal })"
+  ],
+  [
+    "Check host permissions",
+    "hub/backend/fleetmuster_hub/app.py · line 89",
+    "The database joins hosts to the current user’s grants before the hub asks any task to speed up. A caller cannot start live collection for an unassigned host.",
+    "def host_list(request, user, host_ids=None):\n    query = \"\"\"SELECT id, name, kind, observed_hostname, last_contact, online\n               FROM hosts JOIN host_access ON hosts.id = host_id WHERE user_id = ?\"\"\"\n    params = [user[\"id\"]]\n    if host_ids:\n        query += \" AND hosts.id IN (\" + \",\".join(\"?\" for _ in host_ids) + \")\"\n        params.extend(host_ids)\n    with request.app.state.db.connect() as connection:\n        rows = connection.execute(query + \" ORDER BY name\", params)\n        result = []\n        fleet = request.app.state.poller\n        for row in rows:\n            worker = fleet.workers.get(row[\"id\"])\n            if host_ids and worker:\n                worker.view(row[\"id\"])"
+  ],
+  [
+    "Verify an SSH fingerprint",
+    "hub/backend/fleetmuster_hub/ssh.py · line 113",
+    "The SSH library calls this check during connection setup. The saved fingerprint has to match the public key presented by the server.",
+    "class _PinnedClient(asyncssh.SSHClient):\n    def __init__(self, fingerprint):\n        self.fingerprint = fingerprint\n\n    def validate_host_public_key(self, host, addr, port, key):\n        return hmac.compare_digest(key.get_fingerprint(), self.fingerprint)"
+  ],
+  [
+    "Reach the remote agent",
+    "hub/backend/fleetmuster_hub/ssh.py · line 138",
+    "The hub formats an HTTP request and opens a channel inside SSH. The destination is always port 7070 on the remote machine’s own loopback address.",
+    "async def _get(connection, path, headers):\n    \"\"\"One HTTP exchange per direct-tcpip channel, with no hub-side listener.\"\"\"\n    request = httpx.Request(\"GET\", AGENT_URL + path, headers=headers)\n    protocol = h11.Connection(h11.CLIENT)\n    message = protocol.send(h11.Request(method=\"GET\", target=request.url.raw_path,\n                                        headers=request.headers.raw))\n    reader, writer = await connection.open_connection(\"127.0.0.1\", 7070)"
+  ],
+  [
+    "Install an agent",
+    "hub/backend/fleetmuster_hub/install.py · line 90",
+    "The hub checks Python compatibility and sends a fixed installer. The source bundle and activity token travel as input to that process.",
+    "async def install(conn, token):\n    info = await detect(conn)\n    if not re.fullmatch(r\"3\\.\\d+\\.\\d+\", info[\"python\"]) or int(info[\"python\"].split(\".\")[1]) < 11:\n        raise RemoteError(_ERRORS[21])\n    script = Path(__file__).with_name(\"_provision.py\").read_text()\n    version = await _run(conn, \"python3 -I -c \" + shlex.quote(script), _bundle(token), timeout=540)\n    if not re.fullmatch(r\"\\d+\\.\\d+\\.\\d+\", version):\n        raise RemoteError(\"Agent did not return a valid version after installation.\")\n    return version"
+  ],
+  [
+    "Schedule a host",
+    "hub/backend/fleetmuster_hub/polling.py · line 176",
+    "Each active host gets a separate Python task. A task waiting for an SSH reply gives the event loop time to run other tasks.",
+    "worker = Poller(self.settings, self.db, row)\nself.workers[row[\"id\"]] = worker\nworker.task = asyncio.create_task(worker.run())"
+  ],
+  [
+    "Move a reading onto hub time",
+    "hub/backend/fleetmuster_hub/metrics.py · line 135",
+    "Age measures elapsed seconds. The hub keeps the previous plotted time when the agent returns the same sample twice.",
+    "age = number(payload[\"freshness\"][name].get(\"age_seconds\"))\nif age is None:\n    clock = number(payload.get(\"agent_time\"))\n    if clock is None:\n        raise ValueError(\"Missing agent clock\")\n    age = clock - sample_time(source)\nmeta[\"source_time\"] = source\nmeta[\"sampled_at\"] = (old[\"sampled_at\"] if source == old.get(\"source_time\")\n                      else timestamp(now - max(0, age)))"
+  ],
+  [
+    "Build saved history",
+    "hub/backend/fleetmuster_hub/history.py · line 54",
+    "This comparison uses the previous observation chosen for storage. It skips duplicates and avoids using counter changes across a restart or long outage.",
+    "def observations(previous, snapshot, now):\n    \"\"\"Read cumulative counters against the previous durable observation, never a live frame.\"\"\"\n    restarted = (previous.get(\"system\") or {}).get(\"boot_time\") != (snapshot.get(\"system\") or {}).get(\"boot_time\")\n    for collector in COLLECTORS:\n        meta = snapshot[\"freshness\"][collector]\n        end = sample_time(meta[\"sampled_at\"])\n        start = sample_time(previous.get(\"freshness\", {}).get(collector, {}).get(\"sampled_at\"))\n        if end is None or end == start or not now - MAX_SAMPLE_AGE <= end <= now + 5:\n            continue\n        span = end - start if start is not None and 0 < end - start <= MAX_SPAN and not restarted else 0\n        current, old = snapshot.get(collector), previous.get(collector)\n        values = readings(collector, current)\n        if collector == \"cpu\" and current and \"cpu_times\" in current:\n            values[\"cpu_percent\"] = cpu_average((old or {}).get(\"cpu_times\"), current[\"cpu_times\"]) if span else None\n        elif collector == \"network\" and current:\n            interface_rows = (current.get(\"interfaces\") or {}).values()\n            if all(\"bytes_sent\" in row for row in interface_rows):\n                values = network_averages(old or {}, current, span)\n        if values:\n            yield collector, end, {key: number(value) for key, value in values.items()}, span if old is not None else 0"
+  ],
+  [
+    "Build the live trace",
+    "hub/frontend/src/history.ts · line 68",
+    "Each point needs a newer timestamp and confirmed live mode. Points older than two minutes fall out of the browser’s rolling window.",
+    "export function appendLive(history: History | null, snapshot: Snapshot | null, end: number): History {\n  const start = end - 120\n  const series: History['series'] = {}\n  for (const { key, collector } of channels) {\n    const stamp = Date.parse(snapshot?.freshness[collector].sampled_at ?? '') / 1000\n    const points = (history?.series[key] ?? []).filter(([at]) => at >= start)\n    if (snapshot?.live_confirmed && snapshot.host.status === 'online' && stamp >= start && stamp > (points.at(-1)?.[0] ?? -Infinity)) {\n      points.push([stamp, snapshot.summary[key] ?? null])\n    }\n    series[key] = points.slice(-125)\n  }\n  return { series, resolution_seconds: 0, window_start: start, window_end: end, cursor: null, replace_from: null }\n}"
+  ],
+  [
+    "Create a chart gap",
+    "hub/frontend/src/Graph.tsx · line 119",
+    "Missing observations and unusually long intervals interrupt a line. Connecting those points would suggest knowledge of a period the hub never measured.",
+    "const segments: [number, number][][] = []\nlet segment: [number, number][] = []\nlet last = -Infinity\nfor (const [time, value] of points) {\n  if (value == null || time - last > maxGap) segment = []\n  if (value == null) continue\n  if (!segment.length) segments.push(segment)\n  segment.push([x(time), y(value)])\n  last = time\n}"
+  ],
+  [
+    "Verify a login session",
+    "hub/backend/fleetmuster_hub/auth.py · line 61",
+    "The browser holds the random cookie value. The query compares its hash with an unexpired session and looks up the associated account.",
+    "def current_user(request: Request):\n    token = request.cookies.get(COOKIE)\n    if token and len(token) == 43:\n        with request.app.state.db.connect() as connection:\n            user = connection.execute(\n                \"\"\"SELECT users.id, username, role FROM users JOIN sessions ON user_id = users.id\n                WHERE token_hash = ? AND expires_at > ?\"\"\",\n                (digest(token), time.time()),\n            ).fetchone()\n        if user:\n            return dict(user)\n    raise HTTPException(401, \"Sign in to continue\")"
+  ],
+  [
+    "Upgrade the database",
+    "hub/backend/fleetmuster_hub/db.py · line 93",
+    "Migrations run in order inside a write transaction. The stored schema version prevents reapplying earlier changes.",
+    "version = connection.execute(\"PRAGMA user_version\").fetchone()[0]\nif version > len(MIGRATIONS):\n    raise RuntimeError(\"The database was created by a newer hub\")\nfor statements in MIGRATIONS[version:]:\n    for statement in statements:\n        connection.execute(statement)\nconnection.execute(f\"PRAGMA user_version = {len(MIGRATIONS)}\")"
+  ]
+]
+sources.forEach(([label],index)=>el('source').add(new Option(label,index)))
+el('source').onchange=()=>{
+ const [,file,purpose,excerpt]=sources[el('source').selectedIndex]
+ el('file').textContent=file;el('purpose').textContent=purpose;el('excerpt').textContent=excerpt
+}
+el('source').onchange()
+const links=[...document.querySelectorAll('nav a')]
+function mark(){
+ const active=links.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<120).pop()||links[0]
+ if(active.hasAttribute('aria-current'))return
+ links.forEach(a=>a.removeAttribute('aria-current'))
+ active.setAttribute('aria-current','location')
+ if(innerWidth<=900)active.parentElement.scrollLeft=active.offsetLeft-12
+}
+window.addEventListener('scroll',mark,{passive:true});mark()
+</script>
+</body>
+</html>

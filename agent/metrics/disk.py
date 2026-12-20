@@ -1,11 +1,15 @@
-
 import psutil
 
 
 def collect_disk():
     filesystems = []
 
-    for partition in psutil.disk_partitions(all=False):
+    partitions = psutil.disk_partitions(all=False)
+    if not partitions:
+        # Container overlay roots are filtered out of the physical mount list.
+        partitions = [p for p in psutil.disk_partitions(all=True) if p.mountpoint == "/"]
+
+    for partition in partitions:
         try:
             usage = psutil.disk_usage(partition.mountpoint)
         except OSError:
@@ -15,7 +19,8 @@ def collect_disk():
             "device": partition.device,
             "mountpoint": partition.mountpoint,
             "filesystem": partition.fstype,
-            "mount_options": partition.opts,
+            # Overlay options can expose the host's backing directory paths.
+            "mount_options": None if partition.fstype in {"overlay", "fuse.overlayfs"} else partition.opts,
             "total_bytes": usage.total,
             "used_bytes": usage.used,
             "free_bytes": usage.free,

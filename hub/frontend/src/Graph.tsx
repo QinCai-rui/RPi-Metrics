@@ -66,7 +66,7 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
       const grid = theme.getPropertyValue('--line').trim()
       const x = (time: number) => insetLeft + (time - start) / (end - start) * plotWidth
       const y = (value: number) => base - (value - min) / (max - min) * (base - insetTop)
-      ctx.font = `10px ${theme.fontFamily}`
+      ctx.font = `11px ${theme.fontFamily}`
       ctx.textAlign = 'right'
       for (let tick = 0; !miniature && tick <= 4; tick++) {
         const value = min + (max - min) * tick / 4
@@ -127,7 +127,7 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
           last = time
         }
         ctx.strokeStyle = stroke
-        ctx.lineWidth = miniature ? 1.6 : 1.5
+        ctx.lineWidth = miniature ? 1.6 : 1.9
         ctx.lineJoin = 'round'
         for (const coordinates of segments) {
           ctx.beginPath()
@@ -144,9 +144,19 @@ function usePlot(canvas: RefObject<HTMLCanvasElement | null>, { series, start, e
             ctx.lineTo(coordinates[coordinates.length - 1][0], base)
             ctx.lineTo(coordinates[0][0], base)
             ctx.closePath()
-            ctx.fillStyle = `${stroke}${index === 0 ? '18' : '0c'}`
+            const wash = ctx.createLinearGradient(0, insetTop, 0, base)
+            wash.addColorStop(0, `${stroke}${index === 0 ? '45' : '30'}`)
+            wash.addColorStop(1, `${stroke}06`)
+            ctx.fillStyle = wash
             ctx.fill()
           }
+        }
+        const latest = points.at(-1)
+        if (!miniature && latest && latest[1] != null) {
+          ctx.beginPath()
+          ctx.arc(x(latest[0]), y(latest[1]), 3, 0, 2 * Math.PI)
+          ctx.fillStyle = stroke
+          ctx.fill()
         }
       })
       ctx.restore()

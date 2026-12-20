@@ -1,4 +1,5 @@
 import math
+import re
 import time
 from datetime import datetime, timezone
 
@@ -95,6 +96,7 @@ def cached_metrics(snapshot, info, role, poll_interval, live_available):
     freshness = {}
     for collector in COLLECTORS:
         meta = snapshot.get("freshness", {}).get(collector, {})
+        meta = {k: v for k, v in meta.items() if k != "source_time"}
         sampled = sample_time(meta.get("sampled_at"))
         interval = meta.get("interval_seconds")
         age = max(0, now - sampled) if sampled is not None else None
@@ -114,3 +116,29 @@ def cached_metrics(snapshot, info, role, poll_interval, live_available):
             for key in ("wall_ms", "cpu_ms", "throttle_reason"):
                 meta.pop(key, None)
     return result
+
+
+def remote_snapshot(payload, previous, now):
+    """Put remote readings on the hub timeline, preserving duplicate sample IDs."""
+    version = payload.get("version") if isinstance(payload, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"1\.[0-9]{1,8}\.[0-9]{1,8}", version):
+        raise ValueError("Incompatible agent")
+    snapshot = prepare_snapshot(payload)
+    snapshot["version"] = version
+    for name, meta in snapshot["freshness"].items():
+        source = meta["sampled_at"]
+        if not source:
+            continue
+        old = previous.get("freshness", {}).get(name, {})
+        # Monotonic age survives remote wall-clock corrections. Fall back to
+        # the agent's response clock for collectors without a monotonic age.
+        age = number(payload["freshness"][name].get("age_seconds"))
+        if age is None:
+            clock = number(payload.get("agent_time"))
+            if clock is None:
+                raise ValueError("Missing agent clock")
+            age = clock - sample_time(source)
+        meta["source_time"] = source
+        meta["sampled_at"] = (old["sampled_at"] if source == old.get("source_time")
+                              else timestamp(now - max(0, age)))
+    return snapshot

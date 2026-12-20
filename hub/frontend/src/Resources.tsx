@@ -22,22 +22,30 @@ function Meter({ reading }: { reading?: number | null }) {
 export function Sampling({ snapshot }: { snapshot: Snapshot }) {
   const { sampling } = snapshot
   const keys = (Object.keys(collectorNames) as Collector[]).filter(key => key !== 'system' || snapshot.collectors)
-  return <section className="resource-section">
+  return <section className="collection">
     <header className="section-heading"><h2>Collection health</h2>{sampling && <small>Agent process · {sampling.mode ?? 'unknown'}</small>}</header>
-    <div className="resource-grid">
-      {sampling && <Card title="Agent overhead" rows={[
-        ['CPU · one core = 100%', value(sampling.process_cpu_percent, '%', 3)],
-        ['Resident memory', capacity(sampling.process_rss_bytes)],
-      ]}><p className="subtle">Updated about every 30 seconds. Based on the agent process, not host load.</p></Card>}
-      {keys.map(key => {
-        const f = snapshot.freshness[key]
-        return <Card key={key} title={collectorNames[key]} subtitle={f.status} rows={[
-          ['Last reading', f.sampled_at ? `${duration(f.age_seconds)} ago` : missing],
-          ['Actual interval', value(f.actual_interval_seconds, ' s', 2)],
-          ['Target interval', value(f.interval_seconds, ' s')],
-          ...(sampling ? [['Wall time', value(f.wall_ms, ' ms', 2)], ['CPU time', value(f.cpu_ms, ' ms', 2)]] as [string, string][] : []),
-        ]}>{f.throttle_reason && <p className="throttle">Throttled · {f.throttle_reason}</p>}</Card>
-      })}
+    <div className="panel">
+      <table><thead><tr><th>Collector</th><th>Status</th><th>Last reading</th><th>Interval</th><th>Target</th>
+        {sampling && <><th>Wall time</th><th>CPU time</th></>}</tr></thead>
+        <tbody>{keys.map(key => {
+          const f = snapshot.freshness[key]
+          return <tr key={key}>
+            <th scope="row">{collectorNames[key]}{f.throttle_reason && <p className="throttle">Throttled · {f.throttle_reason}</p>}</th>
+            <td><span className={`sample ${f.status}`}>{f.status}</span></td>
+            <td data-label="Last reading">{f.sampled_at ? `${duration(f.age_seconds)} ago` : missing}</td>
+            <td data-label="Interval">{value(f.actual_interval_seconds, ' s', 2)}</td>
+            <td data-label="Target">{value(f.interval_seconds, ' s')}</td>
+            {sampling && <><td data-label="Wall time">{value(f.wall_ms, ' ms', 2)}</td>
+              <td data-label="CPU time">{value(f.cpu_ms, ' ms', 2)}</td></>}
+          </tr>
+        })}</tbody>
+      </table>
+      {sampling && <footer>
+        <strong>Agent overhead</strong>
+        <span>CPU {value(sampling.process_cpu_percent, '%', 3)} of one core</span>
+        <span>Resident memory {capacity(sampling.process_rss_bytes)}</span>
+        <small>Updated about every 30 seconds</small>
+      </footer>}
     </div>
   </section>
 }

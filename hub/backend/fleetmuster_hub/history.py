@@ -156,12 +156,13 @@ def save_batch(db, host_id, pending, now, *, prune=False):
                  hostname if isinstance(hostname, str) else None, host_id),
             )
         if prune:
-            prune_history(connection, now)
+            prune_history(connection, now, host_id)
 
 
-def prune_history(connection, now):
+def prune_history(connection, now, only_host=None):
     # Scope by host so retention uses the existing time-oriented indexes.
-    for (host_id,) in connection.execute("SELECT id FROM hosts"):
+    hosts = [(only_host,)] if only_host else connection.execute("SELECT id FROM hosts")
+    for (host_id,) in hosts:
         connection.execute("DELETE FROM metric_samples WHERE host_id = ? AND sampled_at < ?", (host_id, now - 7 * DAY))
         cutoff = bucket_at(now - 90 * DAY, HOUR)
         for table in ("metric_weighted_hourly", "metric_hourly"):

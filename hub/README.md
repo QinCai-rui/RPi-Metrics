@@ -1,16 +1,67 @@
-# fleetmuster standalone hub
+# fleetmuster hub
 
-Run the native agent and the hub on the same Linux machine. Open the dashboard at
+Use the hub on its own for an SSH fleet, or run a local agent alongside it.
+For a new hub without a local agent, skip the native agent step and append
+`--hub-only` to the `fleetmuster-hub init` command below. The default standalone
+setup checks the native agent and adds localhost. Repeating initialization keeps
+existing data. Back up an existing database before starting a newer hub.
+
+Open the dashboard at
 http://127.0.0.1:8080. The dashboard reads the hub's saved metrics. If the agent
 stops, the hub keeps the last readings, marks them stale, and retries.
 
-To offer optional live mode, set the same
+To enable automatic live sampling on the standalone agent, set the same
 `FLEETMUSTER_ACTIVITY_TOKEN` in the agent and hub environments before starting
 them. Generate a value with `openssl rand -hex 32`. Use a private shell
 environment or a gitignored environment file. Compose reads the token from its
-environment, so export it before running `docker compose up -d`. Then choose
-**Start live** on a host. The dashboard waits for the agent to confirm live
-sampling. If the agent stays idle, check that the two tokens match. Simply opening the dashboard does not speed up the agent.
+environment, so export it before running `docker compose up -d`. The dashboard starts live
+sampling automatically. If the agent stays idle, check that the two tokens match.
+SSH installation sets the token automatically.
+
+## Add a Linux host
+
+1. Sign in as an administrator and choose **Fleet → Add host**. Enter a unique
+   address and SSH port reachable from the hub, a display name, and an account.
+   Use a dedicated, unprivileged account where possible. The installer also
+   works under a root login without requesting privilege escalation. The hub
+   ignores local SSH aliases, agent sockets, proxy commands and config files.
+2. Generate an Ed25519 key or import an unencrypted software private key over
+   HTTPS or loopback. Prefer a separate key per host. Append its public key to
+   the account’s `~/.ssh/authorized_keys`. The account needs shell access for
+   installation and local TCP forwarding to `127.0.0.1:7070`. For OpenSSH, a
+   suitable public key line begins with
+   `restrict,port-forwarding,permitopen="127.0.0.1:7070" ssh-ed25519 …`.
+   Anyone with the private key can still run commands as that account.
+3. Choose **Get fingerprint**. Compare the SHA256 value with the host keys
+   obtained through a trusted console or an existing verified channel. Run
+   `for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done`
+   there. The server may offer multiple algorithms. If no value matches, stop.
+   The hub checks the pin before authentication on every new connection.
+4. Test SSH, review the operating system, account and Python details, then
+   choose **Save and install agent**. The target needs Python 3.11+, uv or venv
+   with pip support, access to a package index, a writable home and a free
+   loopback port 7070. The installer sends the bundled sources and an individual
+   live token on SSH stdin. It prepares a private environment under
+   `~/.fleetmuster`, checks startup and attempts rollback on failure. It never
+   installs OS packages. Use **Save only** for a compatible existing agent.
+   Live mode requires the per-host token set during managed installation.
+5. Use the gear beside a host for renaming, reconfiguration, removal and
+   manual updates. Verify a changed key independently before accepting it.
+   Editing keeps grants and history, so add a separate host for a new machine.
+   Removal archives history, drops grants and connection settings, and leaves
+   the remote installation and authorized key intact. Revoke unused keys on the
+   target as well as in the hub.
+
+The installer uses a systemd user service when available. Startup after logout
+or reboot follows the account’s existing linger policy. Otherwise the agent
+runs detached. Run installation again to restart it after reboot. Replacing a
+running detached process requires Linux pidfd support. Repeating an unchanged,
+healthy install leaves its process running. SSH agents report a 1.x version
+and collector ages. The hub uses these ages to place samples on its own clock,
+deduplicates repeated collector timestamps and reuses an authenticated SSH
+connection per host. Failed hosts retry independently with backoff up to five
+minutes. Only assigned administrators see SSH settings and connection errors.
+SSH keys are shared among hub administrators. Treat all admins as trusted.
 
 ## Start the native agent
 
@@ -48,7 +99,7 @@ admin's host list. If you run `init` again, it keeps the existing account and ho
 
 ## Run the hub in Docker
 
-Use Docker Engine and Docker Compose on Linux. Keep the native agent running.
+Use Docker Engine and Docker Compose on Linux. Keep the native agent running for standalone mode.
 From the repository root, run these commands.
 
 ```sh
@@ -90,13 +141,22 @@ docker compose run --rm hub fleetmuster-hub reset-password USERNAME
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
+| `FLEETMUSTER_MASTER_KEY` | Private `master.key` in the data directory | Optional external Fernet key for SSH keys and remote activity tokens. Set before adding keys. |
+| `FLEETMUSTER_AGENT_DIR` | Repository `agent/` | Agent sources for remote installs. Docker bundles them under `/app/agent`. |
 | `FLEETMUSTER_AGENT_URL` | `http://127.0.0.1:7070` | Native agent HTTP loopback origin |
 | `FLEETMUSTER_BIND` | `127.0.0.1` | Hub listening address |
 | `FLEETMUSTER_PORT` | `8080` | Hub listening port |
 | `FLEETMUSTER_SECURE_COOKIE` | `0` | Set to `1` for HTTPS |
-| `FLEETMUSTER_ACTIVITY_TOKEN` | Unset | Shared token that enables the **Start live** control |
+| `FLEETMUSTER_ACTIVITY_TOKEN` | Unset | Shared token for automatic standalone live sampling |
 | `FLEETMUSTER_DATA_DIR` | `$XDG_DATA_HOME/fleetmuster` or `~/.local/share/fleetmuster` | Native database directory. Docker uses `/data`. |
 | `FLEETMUSTER_FRONTEND_DIR` | `hub/frontend/dist` for an editable native install | Directory containing the built dashboard. Docker uses `/app/frontend`. |
+
+Back up the master key securely and separately from SQLite. Losing it prevents
+SSH access. A complete copy of the default data directory contains both the key
+and ciphertext. Protect volume permissions and backups accordingly. To supply
+an external key, generate it with
+`uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+from the backend directory and provide it through a protected environment.
 
 For network access, keep the hub bound to `127.0.0.1` and run an HTTPS reverse
 proxy on the same machine. Forward all paths to `http://127.0.0.1:8080` and
@@ -118,9 +178,11 @@ Charts offer presets and custom local dates. Drag across a saved chart or use
 **Zoom in** on touch or keyboard. Use arrow keys on a chart or open **Inspect
 readings** and move its slider to see an individual reading or bucket.
 
-With live mode off, the hub polls every 60 seconds. When you choose **Start
-live**, CPU, memory and network target one second, disk and temperature target 15
-seconds, and system information stays at two minutes. Leaving the host page,
+The hub polls idle hosts every 60 seconds. Opening the dashboard automatically
+activates live sampling for visible fleet rows or the selected host. Switching
+to saved history keeps current readings live. During live sampling, CPU, memory
+and network target one second, temperature targets two seconds, disk targets 15
+seconds, and system information stays at two minutes. Scrolling a host out of view,
 hiding the tab or closing the browser stops renewing the live lease. The agent
 returns to normal sampling within about 9 seconds. The **Live trace** keeps the
 last two minutes in the tab; it is not written to SQLite. The guest view shows
@@ -166,6 +228,7 @@ subject to the usual history retention periods. Do not remove the data volume.
 Run these commands from the repository root.
 
 ```sh
+(cd hub/frontend && bun install --frozen-lockfile && bun test && bun run --bun build)
 uv run --project hub/backend --locked pytest hub/backend/tests
 uv run --no-project --with-requirements agent/requirements.txt --with pytest python -m pytest agent/tests
 ```

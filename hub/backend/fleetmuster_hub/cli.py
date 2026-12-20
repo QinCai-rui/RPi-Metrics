@@ -46,11 +46,12 @@ def ask_password():
     return password
 
 
-def initialize(settings, db):
+def initialize(settings, db, *, hub_only=False):
     if initialized(db):
         print("Hub is already initialized.")
         return
-    asyncio.run(check_agent(settings))
+    if not hub_only:
+        asyncio.run(check_agent(settings))
     username = input("Admin username: ").strip()
     user = NewUser(username=username, password=ask_password(), role="admin")
     hashed = passwords.hash(user.password)
@@ -63,13 +64,14 @@ def initialize(settings, db):
             "INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')",
             (user.username, hashed),
         ).lastrowid
-        connection.execute(
-            "INSERT OR IGNORE INTO hosts (id, name, kind) VALUES (?, 'localhost', 'local')",
-            (str(uuid4()),),
-        )
-        connection.execute(
-            "INSERT INTO host_access SELECT ?, id FROM hosts WHERE kind = 'local'", (user_id,),
-        )
+        if not hub_only:
+            connection.execute(
+                "INSERT OR IGNORE INTO hosts (id, name, kind) VALUES (?, 'localhost', 'local')",
+                (str(uuid4()),),
+            )
+            connection.execute(
+                "INSERT INTO host_access SELECT ?, id FROM hosts WHERE kind = 'local'", (user_id,),
+            )
         audit(connection, "initialize", user_id)
     print("Hub initialized.")
 
@@ -94,7 +96,8 @@ def reset_password(db, username):
 def main():
     parser = argparse.ArgumentParser(prog="fleetmuster-hub")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("init", help="Set up a local host and initial admin")
+    init = commands.add_parser("init", help="Set up the initial admin")
+    init.add_argument("--hub-only", action="store_true", help="Skip local agent and host creation")
     commands.add_parser("serve", help="Run the hub")
     reset = commands.add_parser("reset-password", help="Reset a local admin password")
     reset.add_argument("username")
@@ -103,7 +106,7 @@ def main():
         settings = Settings.from_env()
         db = Database(settings.data_dir)
         if args.command == "init":
-            initialize(settings, db)
+            initialize(settings, db, hub_only=args.hub_only)
         elif args.command == "reset-password":
             reset_password(db, args.username)
         else:

@@ -23,7 +23,7 @@ def wait_for(predicate, timeout=2):
 def test_default_intervals_and_validation():
     assert DEFAULT_INTERVALS["cpu"] == (30, 1)
     assert DEFAULT_INTERVALS["disk"] == (60, 15)
-    assert DEFAULT_INTERVALS["temperature"] == (60, 15)
+    assert DEFAULT_INTERVALS["temperature"] == (60, 2)
     assert DEFAULT_INTERVALS["system"] == (120, 120)
     with pytest.raises(ValueError):
         MetricsSampler(intervals={"x": (0, 1)}, collectors={"x": lambda: None})

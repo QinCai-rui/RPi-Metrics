@@ -191,12 +191,12 @@ def test_live_requires_opt_in_grant_and_header(hub):
         [host] = get(client, "/hosts")
         path = f"/hosts/{host['id']}/metrics"
         assert get(client, path)["live_available"] is True
-        assert application.state.poller.active_until == 0
+        assert application.state.poller.workers[host["id"]].active_until == 0
         assert client.post(API + path + "/live").status_code == 403
         assert client.post(API + "/hosts/not-a-host/metrics/live", headers=CSRF).status_code == 404
-        assert application.state.poller.active_until == 0
+        assert application.state.poller.workers[host["id"]].active_until == 0
         assert client.post(API + path + "/live", headers=CSRF).status_code == 200
-        assert application.state.poller.active_until > time.monotonic()
+        assert application.state.poller.workers[host["id"]].active_until > time.monotonic()
 
 
 def test_bookmark_uses_dashboard_not_api_fallback(hub, tmp_path):
@@ -251,7 +251,7 @@ def test_live_confirmation_and_return_to_idle(hub, monkeypatch, token_matches):
         assert result["freshness"]["cpu"]["actual_interval_seconds"] == 1.2
         if token_matches:
             # Expire the hub lease while the agent still has two live replies left.
-            application.state.poller.active_until = time.monotonic()
+            application.state.poller.workers[host["id"]].active_until = time.monotonic()
             while get(client, path)["sampling"]["mode"] != "idle":
                 assert time.monotonic() < deadline
                 time.sleep(.02)
@@ -280,3 +280,111 @@ def test_idle_hub_starting_during_an_existing_live_lease(hub, monkeypatch):
         while get(client, f"/hosts/{host['id']}/metrics")["sampling"]["mode"] != "idle":
             assert time.monotonic() < deadline
             time.sleep(.02)
+
+
+def test_hub_only_remote_lifecycle(hub, monkeypatch):
+    from fleetmuster_hub import polling, ssh
+
+    settings, db, agent = hub
+    agent.available = False
+    cli.initialize(settings, db, hub_only=True)
+    offline = set()
+    tokens = {}
+
+    class Tunnel:
+        def __init__(self, config, key):
+            self.address = config["address"]
+            assert "PRIVATE KEY" in key
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, path, headers):
+            if self.address in offline:
+                raise ssh.RemoteError("Test outage")
+            if headers:
+                tokens[self.address] = headers["X-Fleetmuster-Activity"]
+            payload = agent.snapshot()
+            payload.update(version="1.1.0", agent_time=time.time() + 86400,
+                           sampling={"mode": "live" if headers else "idle"},
+                           system={"hostname": self.address, "distribution": "Linux"})
+            for meta in payload["freshness"].values():
+                meta.update(sampled_at=timestamp(time.time() + 86399))
+            return httpx.Response(200, json=payload, request=httpx.Request("GET", "http://localhost"))
+
+    monkeypatch.setattr(polling, "RemoteClient", Tunnel)
+    with TestClient(app.create_app(settings)) as admin:
+        login(admin)
+        assert get(admin, "/hosts") == []
+        private, public = ssh.make_key(None)
+        keys = API + "/admin/keys"
+        assert admin.post(keys, json={"name": "test"}).status_code == 403
+        invalid = admin.post(keys, headers=CSRF, json={"name": "", "private_key": private})
+        assert invalid.status_code == 422 and "PRIVATE KEY" not in invalid.text
+        key = admin.post(keys, headers=CSRF, json={"name": "test", "private_key": private}).json()
+        assert key["public_key"] == public and get(admin, "/admin/keys") == [key]
+        with db.connect() as conn:
+            assert "PRIVATE KEY" not in conn.execute("SELECT encrypted_key FROM ssh_keys").fetchone()[0]
+        config = dict(port=22, username="monitor", key_id=key["id"], fingerprint="SHA256:" + "a"*43)
+        hosts = API + "/admin/hosts"
+        bad = dict(config, address="host;id", name="invalid")
+        assert admin.post(hosts, json=bad, headers=CSRF).status_code == 422
+        ids = []
+        for name in ("one", "two"):
+            data = dict(config, address=name, name=name)
+            result = admin.post(hosts, json=data, headers=CSRF)
+            assert result.status_code == 201, result.text
+            uid = result.json()["id"]
+            ids.append(uid)
+            current = wait_for_status(admin, uid, "online")
+            assert 0.9 < current["freshness"]["cpu"]["age_seconds"] < 3
+            assert get(admin, f"/hosts/{uid}/history")["series"]["cpu_percent"]
+            admin.post(API + f"/hosts/{uid}/metrics/live", headers=CSRF)
+        deadline = time.monotonic() + 3
+        while len(tokens) < 2:
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        assert tokens["one"] != tokens["two"]
+        offline.add("one")
+        wait_for_status(admin, ids[0], "stale")
+        assert wait_for_status(admin, ids[1], "online")["host"]["observed_hostname"] == "two"
+        offline.clear()
+        wait_for_status(admin, ids[0], "online")
+        assert admin.delete(keys + "/" + key["id"], headers=CSRF).status_code == 409
+        assert admin.put(hosts + "/" + uid, json={"name": "New name"}, headers=CSRF).is_success
+        assert admin.put(hosts + "/" + uid, json=dict(data, name="Renamed", port=2222), headers=CSRF).is_success
+        credentials = {"username": "visitor", "password": "guest-password-123"}
+        visitor = admin.post(API + "/admin/users", json=dict(credentials, role="guest"), headers=CSRF).json()
+        with closing(TestClient(admin.app)) as guest:
+            login(guest, credentials)
+            assert guest.get(keys).status_code == 403
+            assert guest.post(hosts + "/" + uid + "/install", headers=CSRF).status_code == 403
+            grant = API + f"/admin/users/{visitor['id']}/hosts/{uid}"
+            assert admin.put(grant, headers=CSRF).is_success
+            assert guest.post(API + "/hosts/live", json=ids).status_code == 403
+            for worker in admin.app.state.poller.workers.values():
+                worker.active_until = 0
+            result = guest.post(API + "/hosts/live", headers=CSRF, json=ids)
+            assert [row["id"] for row in result.json()] == [uid]
+            assert admin.app.state.poller.workers[uid].active_until > time.monotonic()
+            assert admin.app.state.poller.workers[ids[0]].active_until == 0
+            [visible] = get(guest, "/hosts")
+            assert visible["name"] == "Renamed" and visible["observed_hostname"] is None
+            assert not {"ssh", "error", "version", "distribution"}.intersection(visible)
+            assert guest.post(API + f"/hosts/{ids[0]}/metrics/live", headers=CSRF).status_code == 404
+            assert admin.delete(grant, headers=CSRF).is_success
+            assert guest.get(API + f"/hosts/{uid}/history").status_code == 404
+    with TestClient(app.create_app(settings)) as admin:
+        login(admin)
+        assert len(get(admin, "/hosts")) == 2
+        for uid in ids:
+            wait_for_status(admin, uid, "online")
+            assert admin.delete(hosts + "/" + uid, headers=CSRF).status_code == 204
+        assert get(admin, "/hosts") == []
+        assert admin.put(grant, headers=CSRF).status_code == 404
+        assert admin.delete(keys + "/" + key["id"], headers=CSRF).status_code == 204
+        with db.connect() as conn:
+            assert conn.execute("SELECT count(DISTINCT host_id) FROM metric_samples").fetchone()[0] == 2

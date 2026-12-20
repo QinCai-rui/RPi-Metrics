@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
@@ -21,7 +22,7 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(sampler.stop)
 
 
-app = FastAPI(title="fleetmuster Agent", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="fleetmuster Agent", version="1.1.1", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -40,5 +41,5 @@ def get_metrics(request: Request):
 
 @app.get("/api/v1/metrics")
 async def metrics(request: Request):
-    return Response(json.dumps(get_metrics(request), separators=(",", ":"), allow_nan=False),
+    return Response(json.dumps(dict(get_metrics(request), version=app.version, agent_time=time.time()), separators=(",", ":"), allow_nan=False),
                     media_type="application/json", headers={"Cache-Control": "no-store"})

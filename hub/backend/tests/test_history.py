@@ -88,7 +88,7 @@ def test_migrate_v1_keeps_users_raw_and_legacy_hourly(tmp_path):
     db.migrate()
     db.migrate()
     with db.connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
         assert connection.execute("SELECT username FROM users").fetchone()[0] == "admin"
         assert connection.execute("SELECT count(*) FROM metric_samples").fetchone()[0] == 3
         assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
@@ -117,3 +117,23 @@ def test_upgrade_preserves_both_averages_in_the_same_hour(db, age):
     save_batch(db, "test", [(after, T + 3540, list(observations(before, after, T + 3540)))], T + 3540)
     result = read(db, T, T + age * DAY, T + age * DAY)
     assert result["series"]["cpu_percent"] == [[T, 10, 10, 10, 60, 80]]
+
+
+def test_remote_clock_corrections_and_duplicate_samples():
+    from fleetmuster_hub.metrics import remote_snapshot, timestamp
+
+    now = 1_800_000_000
+    meta = {"sampled_at": timestamp(now + DAY)}
+    payload = {"version": "1.1.0", "agent_time": now + DAY + 4,
+               "freshness": {"cpu": meta}, "cpu": {"usage_percent": 10}}
+    first = remote_snapshot(payload, {}, now)
+    assert first["freshness"]["cpu"]["sampled_at"] == timestamp(now - 4)
+    meta["age_seconds"] = 9
+    second = remote_snapshot(payload, first, now + 6)
+    assert list(observations(first, second, now + 6)) == []
+    meta.update(sampled_at=timestamp(now - DAY), age_seconds=2)
+    current = remote_snapshot(payload, second, now + 60)
+    assert current["freshness"]["cpu"]["sampled_at"] == timestamp(now + 58)
+    assert list(observations(second, current, now + 60))[0][-1] == 62
+    with pytest.raises(ValueError, match="Incompatible"):
+        remote_snapshot(dict(payload, version="2.0.0"), current, now + 61)

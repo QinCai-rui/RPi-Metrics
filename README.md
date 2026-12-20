@@ -1,4 +1,19 @@
-# RPi Metrics
+# fleetmuster
+
+Monitor Linux machines from a single dashboard. Use a standalone local agent,
+a hub with SSH hosts, or both. The hub stores history in SQLite and reads remote
+agents through SSH. Each agent listens only on loopback.
+
+Start with the [hub setup and SSH onboarding guide](hub/README.md). See the
+[agent guide](agent/README.md) for collector details.
+
+<details>
+<summary>Archived RPi Metrics instructions for the old Flask application</summary>
+
+These instructions are for an older project version. Use the hub guide above
+for fleetmuster.
+
+## RPi Metrics
 
 <p align="center">
   <img alt="Github top language" src="https://img.shields.io/github/languages/top/qincai-rui/rpi-metrics?color=56BEB8">
@@ -280,6 +295,8 @@ curl -sSL https://qincai.xyz/rpi-metrics-uninstaller.sh | sudo bash -s - -extra-
 
 > [!WARNING]
 > Passing the `--extra-wet` flag will remove `python3`, `python3-pip`, and `python3-venv` from your system. USE WITH CAUTION!!
+
+</details>
 
 ## Contributing
 

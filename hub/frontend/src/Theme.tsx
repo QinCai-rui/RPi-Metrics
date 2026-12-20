@@ -18,7 +18,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState(initialTheme)
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'studio' ? '#f6f8fa' : '#101713')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'studio' ? '#f5f7fb' : '#0c1117')
   }, [theme])
   function choose(next: Theme) {
     setTheme(next)

@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVALS = {
     "cpu": (30, 1), "memory": (30, 1), "network": (30, 1),
-    "disk": (60, 15), "temperature": (60, 15), "system": (120, 120),
+    "disk": (60, 15), "temperature": (60, 2), "system": (120, 120),
 }
 
 

@@ -1,11 +1,15 @@
 services:
   hub:
-    build: .
+    build:
+      context: ..
+      dockerfile: hub/Dockerfile
     network_mode: host
     restart: unless-stopped
+    stop_grace_period: 30s
     environment:
       FLEETMUSTER_AGENT_URL: ${FLEETMUSTER_AGENT_URL:-http://127.0.0.1:7070}
       FLEETMUSTER_ACTIVITY_TOKEN: ${FLEETMUSTER_ACTIVITY_TOKEN:-}
+      FLEETMUSTER_MASTER_KEY: ${FLEETMUSTER_MASTER_KEY-}
       FLEETMUSTER_BIND: ${FLEETMUSTER_BIND:-127.0.0.1}
       FLEETMUSTER_PORT: ${FLEETMUSTER_PORT:-8080}
       FLEETMUSTER_SECURE_COOKIE: ${FLEETMUSTER_SECURE_COOKIE:-0}

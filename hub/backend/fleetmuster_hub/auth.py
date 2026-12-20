@@ -3,11 +3,11 @@ import re
 import secrets
 import threading
 import time
-from typing import Literal
+from typing import Literal, Annotated
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Depends
 from pydantic import BaseModel, Field, field_validator
 
 COOKIE = "fleetmuster_session"
@@ -90,3 +90,26 @@ class LoginThrottle:
             if attempts >= 10:
                 raise HTTPException(429, "Too many sign-in attempts. Try again in a minute.")
             self.attempts[address] = attempts + 1
+
+
+User = Annotated[dict, Depends(current_user)]
+Mutation = Depends(require_csrf)
+
+
+def require_admin(user: User):
+    if user["role"] != "admin":
+        raise HTTPException(403, "Admin access required")
+    return user
+
+
+Admin = Annotated[dict, Depends(require_admin)]
+
+
+def granted_host(connection, host_id, user):
+    host = connection.execute(
+        """SELECT id, name, kind, observed_hostname, last_contact, online FROM hosts JOIN host_access ON hosts.id = host_id
+        WHERE hosts.id = ? AND user_id = ?""", (host_id, user["id"]),
+    ).fetchone()
+    if host is None:
+        raise HTTPException(404, "Host not found")
+    return host

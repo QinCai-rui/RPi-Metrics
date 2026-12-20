@@ -49,15 +49,16 @@ export function Admin({ onAccessChange }: { onAccessChange: () => void }) {
       <h2>Create a user</h2>
       <label>Username<input name="username" required maxLength={64} autoComplete="off" /></label>
       <label>Password<input name="password" type="password" required minLength={12} maxLength={1024}
-        autoComplete="new-password" /></label>
+        autoComplete="new-password" /><small>At least 12 characters</small></label>
       <label>Role<select name="role" defaultValue="viewer">
         {roles.map(role => <option key={role} value={role}>{role}</option>)}
       </select></label>
       <button className="primary" disabled={pending}>Create user</button>
     </form>
     <section className="panel access-panel"><h2>Host access</h2>
+    {accounts && <p className="subtle">{accounts.hosts.length ? 'Check a host to grant access. Changes take effect immediately.' : 'Add a host to the fleet to start granting access.'}</p>}
     {accounts ? <ul className="accounts">{accounts.users.map(user => <li key={user.id}>
-      <div><strong>{user.username}</strong><p>{user.role}</p></div>
+      <div className="user-label"><strong>{user.username}</strong><p>{user.role}</p></div>
       <div className="grants">{accounts.hosts.map(host => {
         const granted = user.host_ids.includes(host.id)
         return <label key={host.id}>

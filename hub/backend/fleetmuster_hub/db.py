@@ -53,6 +53,18 @@ MIGRATIONS = (
             PRIMARY KEY (host_id, hour, metric)
         )""",
     ),
+    (
+        """CREATE TABLE ssh_keys (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL,
+            encrypted_key TEXT NOT NULL
+        )""",
+        """CREATE TABLE ssh_hosts (
+            host_id TEXT PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+            address TEXT NOT NULL, port INTEGER NOT NULL, username TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, key_id TEXT NOT NULL REFERENCES ssh_keys(id),
+            encrypted_token TEXT NOT NULL, UNIQUE(address, port)
+        )""",
+    ),
 )
 
 

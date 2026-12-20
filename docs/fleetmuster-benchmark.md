@@ -43,3 +43,24 @@ zoom reset, history-cache reuse after tab switches, and legacy bucket fixes.
 The timings above are the comparison run before those final fixes. These are
 single before/after runs on an interactive desktop: use the measurements as a
 sanity check, especially the variable RSS, not as performance guarantees.
+
+## SSH polling on 2026-12-12
+
+On fedora-t2mba, a fresh hub polling process read actual SSH agents for each
+run. Each process used its own copy of the same preview database, waited for
+every host to respond, renewed live sampling once per second, warmed up for
+four seconds and measured the next 15 seconds. All agents confirmed live mode.
+
+| Live SSH hosts | CPU (% of one logical core) | Final RSS (MiB) |
+| ---: | ---: | ---: |
+| 1 | 0.41 | 48.3 |
+| 3 | 1.79 | 49.2 |
+| 5 | 2.48 | 50.2 |
+
+The first host was an ARM64 Cubie. The next two were x86-64 Debian containers
+running under rootless Podman on fedora-t2mba. The final two were ARM64
+Raspberry Pis. CPU is the change in process CPU time divided by elapsed time.
+RSS comes from the process's Linux stat record. The measurement covers SSH,
+snapshot processing and the polling scheduler. It excludes HTTP dashboard
+requests, rendering, remote agent CPU and long-term database maintenance.
+The short run and mixed host types limit what can be inferred for larger fleets.

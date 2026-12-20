@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ChartLineIcon } from '@phosphor-icons/react'
 import type { History } from './api'
-import { duration, localTime } from './format'
+import { duration, localTime, valueText } from './format'
 import { Graph } from './Graph'
 import type { Channel, HistoryWindow, Range } from './history'
 import type { Resource } from './routes'
@@ -65,7 +65,7 @@ export function HistoryCharts({ resource, history, window, failed, showingLive, 
   const points = Object.values(history?.series ?? {})
   const overlap = points.some(line => line.some(point => point[5] != null))
   const legacy = points.some(line => line.some(([, v, , , coverage]) => v != null && coverage === null))
-  const caption = showingLive ? 'Last 2 minutes · browser buffer, not saved' : history ?
+  const caption = showingLive ? 'Up to 2 minutes in this tab' : history ?
     `${duration(history.resolution_seconds)} buckets · time-weighted avg / min / max${legacy ? ' · legacy buckets may have average only' : ''}${overlap ? ' · open circles show legacy averages' : ''}` : ''
   return <section className="history-section" aria-labelledby="history-heading">
     <header className="section-heading history-heading"><div><h2 id="history-heading">{showingLive ? 'Live trace' : 'Saved history'}</h2>
@@ -77,7 +77,12 @@ export function HistoryCharts({ resource, history, window, failed, showingLive, 
         return <article className="chart-panel panel" key={label}>
           <header><h3><span className="panel-index" aria-hidden="true">0{i + 1} / </span>{label}{unit === ' MiB/s' && <small> · MiB/s</small>}</h3>
             {history && !showingLive && <small title="Range shown">{localTime(new Date(start).toISOString())} – {localTime(new Date(end).toISOString())}</small>}</header>
-          <div className="legend" aria-label="Chart series">{lines.map(line => <span key={line.label} className={`plot-value tone-${line.color}`}>{line.label}</span>)}</div>
+          <div className="legend" aria-label="Chart series">{lines.map(line => {
+            const latest = line.points.at(-1)?.[1]
+            return <span key={line.label} className={`plot-value tone-${line.color}`}>{line.label}
+              {showingLive && latest != null && <strong title="Last plotted reading">{valueText(latest, unit, unit === ' MiB/s' ? 3 : 1)}</strong>}
+            </span>
+          })}</div>
           {lines.some(line => line.points.some(([, avg]) => avg != null)) ? <Graph series={lines} start={start} end={end} unit={unit}
             label={label} resolution={history?.resolution_seconds || 0} onZoom={onZoom} /> :
             <div className="chart-empty" role="status"><ChartLineIcon size={21} />{showingLive ? 'Waiting for live readings…' : history ? 'No readings in this range.' : failed ? 'History unavailable.' : 'Loading history…'}</div>}

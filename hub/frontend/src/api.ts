@@ -22,6 +22,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 
 export const roles = ['admin', 'operator', 'viewer', 'guest'] as const
 export type User = { id: number; username: string; role: typeof roles[number] }
+export type SSH = { address: string; username: string; port: number; key_id: string; fingerprint: string }
 export type Host = {
   id: string
   name: string
@@ -29,6 +30,12 @@ export type Host = {
   observed_hostname: string | null
   status: 'online' | 'stale' | 'unavailable'
   last_contact: string | null
+  summary?: Record<string, NumberValue>
+  distribution?: string | null
+  architecture?: string | null
+  version?: string | null
+  error?: string | null
+  ssh?: SSH | null
 }
 
 type NumberValue = number | null

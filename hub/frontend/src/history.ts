@@ -85,10 +85,20 @@ export function chartPoint([time, avg, low, high, coverage, legacy]: Point, star
     legacy == null ? legacy : legacy / divisor]
 }
 
+// Keep the full buffer, but let new traces fill the plot as readings arrive.
+export function traceStart(history: History) {
+  if (history.resolution_seconds !== 0) return history.window_start
+  let first = history.window_end - 15
+  for (const points of Object.values(history.series)) {
+    if (points.length) first = Math.min(first, points[0][0])
+  }
+  return Math.max(history.window_start, first)
+}
+
 export function useHistoryWindow(history: History | null, range: Range): HistoryWindow {
   return useMemo(() => {
     const end = (history?.window_end ?? ('end' in range ? range.end : Date.now() / 1000)) * 1000
-    const start = (history?.window_start ?? ('start' in range ? range.start : end / 1000 - range.hours * 3600)) * 1000
+    const start = (history ? traceStart(history) : 'start' in range ? range.start : end / 1000 - range.hours * 3600) * 1000
     const series = {} as Record<Channel, ChartSeries>
     for (const channel of channels) {
       const { key, label, color, collector } = channel

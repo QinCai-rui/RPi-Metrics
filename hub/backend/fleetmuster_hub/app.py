@@ -1,11 +1,10 @@
-import asyncio
 import secrets
 import sqlite3
 import time
 from contextlib import asynccontextmanager
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,41 +14,24 @@ from .auth import (
     Credentials,
     LoginThrottle,
     NewUser,
-    current_user,
+    User,
+    Admin,
+    Mutation,
+    granted_host,
     digest,
     dummy_hash,
     passwords,
-    require_csrf,
     verify_password,
 )
 from .config import Settings
 from .db import Database, audit
 from .history import DAY, history
 from .metrics import cached_metrics, host_info
-from .polling import Poller
+from .polling import Fleet
+from .management import management
+from .ssh import RemoteError
 
 api = APIRouter(prefix="/api/v1")
-User = Annotated[dict, Depends(current_user)]
-Mutation = Depends(require_csrf)
-
-
-def require_admin(user: User):
-    if user["role"] != "admin":
-        raise HTTPException(403, "Admin access required")
-    return user
-
-
-Admin = Annotated[dict, Depends(require_admin)]
-
-
-def granted_host(connection, host_id, user):
-    host = connection.execute(
-        """SELECT id, name, kind, observed_hostname, last_contact, online FROM hosts JOIN host_access ON hosts.id = host_id
-        WHERE hosts.id = ? AND user_id = ?""", (host_id, user["id"]),
-    ).fetchone()
-    if host is None:
-        raise HTTPException(404, "Host not found")
-    return host
 
 
 @api.post("/login", dependencies=[Mutation])
@@ -96,14 +78,42 @@ def me(user: User):
 
 @api.get("/hosts")
 def hosts(request: Request, user: User):
+    return host_list(request, user)
+
+
+@api.post("/hosts/live", dependencies=[Mutation])
+def live_hosts(request: Request, user: User, host_ids: list[str] = Body(min_length=1, max_length=128)):
+    return host_list(request, user, host_ids)
+
+
+def host_list(request, user, host_ids=None):
+    query = """SELECT id, name, kind, observed_hostname, last_contact, online
+               FROM hosts JOIN host_access ON hosts.id = host_id WHERE user_id = ?"""
+    params = [user["id"]]
+    if host_ids:
+        query += " AND hosts.id IN (" + ",".join("?" for _ in host_ids) + ")"
+        params.extend(host_ids)
     with request.app.state.db.connect() as connection:
-        rows = connection.execute(
-            """SELECT id, name, kind, observed_hostname, last_contact, online
-            FROM hosts JOIN host_access ON hosts.id = host_id
-            WHERE user_id = ? ORDER BY name""", (user["id"],),
-        )
-        return [host_info(request.app.state.poller.current(host)[0], user["role"], request.app.state.settings.idle_poll)
-                for host in rows]
+        rows = connection.execute(query + " ORDER BY name", params)
+        result = []
+        fleet = request.app.state.poller
+        for row in rows:
+            worker = fleet.workers.get(row["id"])
+            if host_ids and worker:
+                worker.view(row["id"])
+            host, snapshot = fleet.current(row)
+            info = host_info(host, user["role"], fleet.settings.idle_poll)
+            info["summary"] = snapshot.get("summary", {})
+            if user["role"] != "guest":
+                system = snapshot.get("system") or {}
+                for field in ("distribution", "architecture"):
+                    if isinstance(system.get(field), str):
+                        info[field] = system[field]
+                info["version"] = snapshot.get("version")
+            if user["role"] == "admin" and worker:
+                info.update(ssh=worker.config, error=worker.error)
+            result.append(info)
+        return result
 
 
 @api.get("/hosts/{host_id}")
@@ -119,14 +129,15 @@ def metrics(request: Request, host_id: str, user: User):
     with request.app.state.db.connect() as connection:
         host = granted_host(connection, host_id, user)
     poller = request.app.state.poller
-    if request.method == "POST":
-        poller.view(host_id)
+    worker = poller.workers.get(host_id)
+    if request.method == "POST" and worker:
+        worker.view(host_id)
     host, snapshot = poller.current(host)
     settings = request.app.state.settings
     # An idle hub may see a live agent after a restart or while another client watches.
     poll_allowance = 2 * settings.active_poll if host.get("live_confirmed") else settings.idle_poll
     result = cached_metrics(snapshot, host_info(host, user["role"], settings.idle_poll),
-                            user["role"], poll_allowance, bool(settings.activity_token))
+                            user["role"], poll_allowance, bool(worker and worker.token))
     if request.method == "POST":
         result["live_confirmed"] = host.get("live_confirmed")
     return JSONResponse(result)
@@ -157,7 +168,7 @@ def list_users(request: Request, admin: Admin):
         by_id = {user["id"]: user for user in users}
         for row in connection.execute("SELECT user_id, host_id FROM host_access"):
             by_id[row["user_id"]]["host_ids"].append(row["host_id"])
-        hosts = [dict(row) for row in connection.execute("SELECT id, name FROM hosts ORDER BY name")]
+        hosts = [dict(row) for row in connection.execute("SELECT id, name FROM hosts WHERE kind != 'archived' ORDER BY name")]
     return {"users": users, "hosts": hosts}
 
 
@@ -182,7 +193,7 @@ def change_grant(request: Request, admin: Admin, user_id: int, host_id: str):
     grant = request.method == "PUT"
     with request.app.state.db.connect(write=True) as connection:
         user = connection.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone()
-        host = connection.execute("SELECT 1 FROM hosts WHERE id = ?", (host_id,)).fetchone()
+        host = connection.execute("SELECT 1 FROM hosts WHERE id = ? AND kind != 'archived'", (host_id,)).fetchone()
         if not user or not host:
             raise HTTPException(404, "User or host not found")
         statement = ("INSERT OR IGNORE INTO host_access (user_id, host_id) VALUES (?, ?)" if grant else
@@ -201,18 +212,15 @@ def create_app(settings=None):
             raise RuntimeError("Run fleetmuster-hub init first")
         db.migrate()
         with db.connect() as connection:
-            host = connection.execute("SELECT * FROM hosts WHERE kind = 'local'").fetchone()
             admin = connection.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone()
-        if not host or not admin:
+        if not admin:
             raise RuntimeError("Run fleetmuster-hub init first")
-        poller = app.state.poller = Poller(settings, db, host)
-        task = asyncio.create_task(poller.run())
+        poller = app.state.poller = Fleet(settings, db)
+        poller.start()
         try:
             yield
         finally:
-            poller.stop.set()
-            poller.wake.set()
-            await task
+            await poller.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     app.state.settings = settings
@@ -230,7 +238,17 @@ def create_app(settings=None):
     def health():
         return {"status": "ok"}
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, exc):
+        # The default error body can echo private keys or passwords.
+        return JSONResponse({"detail": [{"msg": err["msg"]} for err in exc.errors()]}, status_code=422)
+
+    @app.exception_handler(RemoteError)
+    async def remote_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
     app.include_router(api)
+    app.include_router(management)
     if settings.frontend_dir and (settings.frontend_dir / "index.html").is_file():
         @app.get("/hosts/{host_id}", include_in_schema=False)
         @app.get("/hosts/{host_id}/{resource}", include_in_schema=False)

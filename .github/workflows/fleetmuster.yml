@@ -1,0 +1,39 @@
+name: fleetmuster
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Agent tests
+        run: uv run --no-project --with-requirements agent/requirements.txt --with pytest python -m pytest agent/tests
+      - name: Hub tests
+        working-directory: hub/backend
+        run: uv run --locked pytest
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: hub/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bun run --bun build
+  containers:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        component: [agent, hub]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f ${{ matrix.component }}/Dockerfile -t fleetmuster-${{ matrix.component }} .
