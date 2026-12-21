@@ -15,6 +15,7 @@ import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import './style.css'
 import './fleet.css'
+import './classic.css'
 
 function Brand() {
   return <span className="brand"><svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
