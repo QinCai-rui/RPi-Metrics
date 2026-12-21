@@ -18,74 +18,53 @@
 
 Welcome to the **RPi Metrics** project! You can monitor your Raspberry Pi's CPU usage, memory, disk space, temperature, and network traffic from the **fleetmuster** dashboard.
 
-> [!TIP]
-> Have more than one Pi? You can [add other Linux machines over SSH](hub/README.md#add-a-linux-host) and monitor them all from one dashboard.
+Run the [hub in Docker](#quick-installation), then [add Linux machines over SSH](#setting-up-the-agents-over-ssh). 
 
 ![Fleet dashboard showing six example Linux machines](docs/fleet.png)
 
-Select a machine to see its current readings and history. **Root disk** shows usage for `/`. Open **Storage** to see the other mounted filesystems.
+Select a machine to see its current readings and history.
 
 ![Raspberry Pi overview with current readings and history](docs/overview.png)
 
-The charts show an hour of recorded CPU, memory, and network activity
+*the charts show an hour of recorded CPU, memory, and network activity*
 
-## Prerequisites
+## Requirements
 
-Ensure you have the following installed on your Raspberry Pi (or any other server):
-
-- Python 3.11 or newer
-- Git
-- [uv](https://docs.astral.sh/uv/)
-- [Bun](https://bun.sh/) or Docker Engine with Docker Compose
+- **Dashboard server:** Linux, Git, Docker Engine, and Docker Compose v2 or newer.
+- **Each monitored machine:** Linux, SSH access from the hub, Python 3.11 or newer, and either `uv` or `venv` with `pip`. 
 
 ## Quick Installation
 
-1. **Clone this repository:**
+Run these commands as a regular user with Docker access on the dashboard server:
 
-    ```sh
-    git clone https://github.com/QinCai-rui/RPi-Metrics.git
-    cd RPi-Metrics
-    ```
+```sh
+git clone https://github.com/QinCai-rui/RPi-Metrics.git
+cd RPi-Metrics/hub
+mkdir -m 700 data
+printf 'FLEETMUSTER_UID=%s\nFLEETMUSTER_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
+docker compose build
+docker compose run --rm hub fleetmuster-hub init --hub-only
+docker compose up -d
+```
 
-2. **Start the agent** and leave it running:
-
-    ```sh
-    uv run --no-project --with-requirements agent/requirements.txt \
-      python -m uvicorn agent.main:app --host 127.0.0.1 --port 7070
-    ```
-
-## Setting Up the Server
-
-In a second terminal, open the `RPi-Metrics` directory. If you use Docker, follow the [Docker setup](hub/README.md#run-the-hub-in-docker) instead of the steps below.
-
-1. **Build the dashboard:**
-
-    ```sh
-    cd hub/frontend
-    bun install --frozen-lockfile
-    bun run --bun build
-    ```
-
-2. **Create your administrator account** with a password of at least 12 characters:
-
-    ```sh
-    cd ../backend
-    uv sync --locked --no-dev
-    uv run --no-dev fleetmuster-hub init
-    ```
-
-3. **Run the server:**
-
-    ```sh
-    uv run --no-dev fleetmuster-hub serve
-    ```
-
-## Setting Up the Client
-
-Open <http://127.0.0.1:8080> in a browser on the machine running the hub. Sign in and select **localhost** to see your Pi's metrics.
+When prompted, create an administrator account with a strong password.
 
 > [!NOTE]
-> For the original Flask server and Raspberry Pi Pico client, see the [legacy RPi Metrics instructions](https://github.com/QinCai-rui/RPi-Metrics/tree/e12752cac566519a1428cd1d0ca8b116fdeb2bab#readme).
+> `--hub-only` starts with an empty fleet. You can add the Docker host itself over SSH.
+
+Open <http://127.0.0.1:8080> and sign in.
+
+## Setting Up the Agents over SSH
+
+1. Open *Fleet -> Add host*. Enter a display name, the machine's hostname or IP address, SSH port, and username.
+2. Choose *Generate key*. Append the displayed public key to `~/.ssh/authorized_keys` for that account on the node. The autoinstaller needs shell access and SSH forwarding to `127.0.0.1:7070`.
+3. Choose *Get fingerprint*. Compare it with the fingerprints from a trusted terminal on the monitored machine (same as in SSH)
+4. If a fingerprint matches, choose *Fingerprint matches, test SSH*, then *Save and install agent*. Check that the machine appears as **Online** in **Fleet**.
+
+Repeat for each machine. The hub reads metrics through SSH. Port `7070` stays on loopback.
+
+> [!NOTE]
+> For the original Flask server and Raspberry Pi Pico client, see the [legacy RPi Metrics instructions](https://github.com/QinCai-rui/RPi-Metrics/tree/legacy#readme).
 
 ## Available API Endpoints
 
@@ -93,7 +72,7 @@ The [agent](agent/README.md) listens on `http://127.0.0.1:7070`.
 
 - **GET /health**: Check that the agent is running.
 
-    _Example Output:_
+    *Example Output:*
 
     ```json
     {"status": "ok"}
@@ -101,7 +80,7 @@ The [agent](agent/README.md) listens on `http://127.0.0.1:7070`.
 
 - **GET /api/v1/metrics**: Retrieve the latest system statistics.
 
-    _Example Usage:_
+    *Example Usage:*
 
     ```sh
     curl http://127.0.0.1:7070/api/v1/metrics
@@ -109,9 +88,7 @@ The [agent](agent/README.md) listens on `http://127.0.0.1:7070`.
 
 ## Uninstallation
 
-For the native setup above, press `Ctrl+C` in each terminal to stop the server and agent.
-
-For Docker, run `docker compose down` from the `hub` directory. This keeps your accounts and metrics in the `hub-data` volume.
+Simply bring down the Docker container. This removes the container only and keeps data. Remove agents and authorized SSH keys yourself separately.
 
 ## Contributing
 

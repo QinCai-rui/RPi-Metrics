@@ -4,9 +4,13 @@ services:
       context: ..
       dockerfile: hub/Dockerfile
     network_mode: host
+    user: "${FLEETMUSTER_UID:-1000}:${FLEETMUSTER_GID:-1000}"
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
+      # AsyncSSH needs a username, even when the host UID has no passwd entry
+      USER: fleetmuster
+      HOME: /data
       FLEETMUSTER_AGENT_URL: ${FLEETMUSTER_AGENT_URL:-http://127.0.0.1:7070}
       FLEETMUSTER_ACTIVITY_TOKEN: ${FLEETMUSTER_ACTIVITY_TOKEN:-}
       FLEETMUSTER_MASTER_KEY: ${FLEETMUSTER_MASTER_KEY-}
@@ -14,7 +18,13 @@ services:
       FLEETMUSTER_PORT: ${FLEETMUSTER_PORT:-8080}
       FLEETMUSTER_SECURE_COOKIE: ${FLEETMUSTER_SECURE_COOKIE:-0}
     volumes:
-      - hub-data:/data
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false
+          # rhel; allows containers to write to protected host directories
+          selinux: Z
     healthcheck:
       test:
         - CMD
@@ -32,6 +42,3 @@ services:
       interval: 30s
       timeout: 3s
       retries: 3
-
-volumes:
-  hub-data:
