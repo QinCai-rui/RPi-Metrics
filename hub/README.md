@@ -1,10 +1,8 @@
 # fleetmuster hub
 
-Use the hub on its own for an SSH fleet, or run a local agent alongside it.
-For a new hub without a local agent, skip the native agent step and append
-`--hub-only` to the `fleetmuster-hub init` command below. The default standalone
-setup checks the native agent and adds localhost. Repeating initialization keeps
-existing data. Back up an existing database before starting a newer hub.
+Start with [Docker Compose](#run-the-hub-in-docker), then [add Linux hosts over SSH](#add-a-linux-host).
+The hub can run without a local agent. For a standalone installation, start
+the native agent first and omit `--hub-only` during initialization.
 
 Open the dashboard at
 http://127.0.0.1:8080. The dashboard reads the hub's saved metrics. If the agent
@@ -99,23 +97,45 @@ admin's host list. If you run `init` again, it keeps the existing account and ho
 
 ## Run the hub in Docker
 
-Use Docker Engine and Docker Compose on Linux. Keep the native agent running for standalone mode.
-From the repository root, run these commands.
+Use Docker Engine and Docker Compose on Linux AMD64 or ARM64. For a new
+installation, run these commands from the repository root as a regular user
+with Docker access. For an existing named volume, [migrate first](#move-from-the-hub-data-volume).
 
 ```sh
 cd hub
+mkdir -m 700 data
+printf 'FLEETMUSTER_UID=%s\nFLEETMUSTER_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
 docker compose build
-docker compose run --rm hub fleetmuster-hub init
+docker compose run --rm hub fleetmuster-hub init --hub-only
 docker compose up -d
 ```
 
-Sign in at http://127.0.0.1:8080. The container uses Linux host networking to reach
-the agent over loopback. The same Dockerfile builds for Linux AMD64 and ARM64.
+Sign in at http://127.0.0.1:8080 and choose **Fleet → Add host**. The container
+uses Linux host networking. Compose runs the hub with your user and group IDs
+and bind-mounts `hub/data/` at `/data`. This directory holds the database and
+the default encryption key. Keep it private.
 
-To replace the container after an update, run `docker compose up -d --build`
-from the same directory. Keep the Compose project name and the `hub-data`
-volume. The hub stores the database and its WAL files in that volume. Removing
-the volume with `docker compose down -v` deletes users, sessions, and metrics.
+To update, [back up your data](#durable-history-and-upgrades), then run
+`docker compose up -d --build` from `hub/`. Keep `data/` and `.env` in place.
+
+### Move from the hub-data volume
+
+If your old Compose setup uses the `hub-data` named volume, run the following
+from `hub/` **before replacing the old container**. Stop if `data/` already
+exists. Keep any existing `FLEETMUSTER_MASTER_KEY` setting.
+
+```sh
+mkdir -m 700 data
+docker compose stop hub
+docker compose cp hub:/data/. ./data/
+chmod 700 data
+printf 'FLEETMUSTER_UID=%s\nFLEETMUSTER_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
+```
+
+Check that `data/hub.sqlite3` exists and that you own the copied files.
+If the hub generated `master.key`, check that `data/master.key` has mode
+`0600`. With the new Compose file, run `docker compose up -d --build`.
+Verify your accounts, hosts, and history before retiring the old volume.
 
 ## Grant access or reset an admin password
 
@@ -218,8 +238,9 @@ umask 077
 sqlite3 hub.sqlite3 '.backup hub-before-upgrade.sqlite3'
 ```
 
-For a container, use the same operation against the persisted volume. Keep the
-backup outside the container's writable layer. The hub applies migrations on
+For Docker, run the same backup from `hub/data/`. Store a protected copy
+of the backup and `master.key` (or the external key) outside the checkout.
+The hub applies migrations on
 startup and preserves existing accounts, grants, sessions and recorded data,
 subject to the usual history retention periods. Do not remove the data volume.
 
