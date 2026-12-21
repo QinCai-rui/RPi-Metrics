@@ -2,8 +2,8 @@
 
 Run the agent directly on the monitored machine to report its distribution
 and mounted filesystems. The hub can still run in a container. An agent inside
-a container sees its own OS and mounts, even with host networking. When the
-container has no physical mounts, disk usage refers to its root filesystem.
+a container sees its own OS and mounts, even with host networking. The dashboard
+shows usage for the agent's root filesystem (`/`), including container roots.
 
 Run from the repository root with `uvicorn agent.main:app`. The agent starts one
 sampler per process, so run a single worker unless separate per-worker histories

@@ -9,6 +9,17 @@ from fleetmuster_hub.metrics import prepare_snapshot, timestamp
 T = 60 * 3600
 
 
+@pytest.mark.parametrize("root", [[], [{"mountpoint": "/", "usage_percent": 32}]])
+def test_disk_summary_and_history_only_use_root(root):
+    snapshot = prepare_snapshot({
+        "disk": {"filesystems": [{"mountpoint": "/boot", "usage_percent": 98}, *root]},
+        "freshness": {"disk": {"sampled_at": timestamp(T)}},
+    })
+    expected = 32 if root else None
+    assert snapshot["summary"]["root_disk_percent"] == expected
+    assert list(observations({}, snapshot, T)) == [("disk", T, {"root_disk_percent": expected}, 0)]
+
+
 def prepared(at, busy=0, idle=0, sent=0, received=0, ram=10, boot=10):
     return prepare_snapshot({
         "cpu": {"cpu_times": {"user": busy, "idle": idle}, "usage_percent": 99},

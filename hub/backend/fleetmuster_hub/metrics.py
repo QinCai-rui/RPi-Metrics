@@ -32,7 +32,9 @@ def readings(collector, value):
         return {f"{name}_percent": (value.get(name) or {}).get("usage_percent")
                 for name in ("ram", "swap")}
     if collector == "disk":
-        return {"disk_percent": peak(value.get("filesystems") or [], "usage_percent")}
+        root = next((fs for fs in value.get("filesystems") or [] if fs.get("mountpoint") == "/"), {})
+        # Historical disk_percent samples measured the fullest mount.
+        return {"root_disk_percent": number(root.get("usage_percent"))}
     if collector == "network":
         interfaces = [row for row in (value.get("interfaces") or {}).values()
                       if row.get("type") not in {"loopback", "virtual"}]

@@ -5,7 +5,7 @@ export const metrics = [
   { key: 'cpu_percent', label: 'CPU', collector: 'cpu', color: 'primary', unit: '%' },
   { key: 'ram_percent', label: 'Memory', collector: 'memory', color: 'memory', unit: '%' },
   { key: 'swap_percent', label: 'Swap', collector: 'memory', color: 'swap', unit: '%' },
-  { key: 'disk_percent', label: 'Disk peak', collector: 'disk', color: 'secondary', unit: '%' },
+  { key: 'root_disk_percent', label: 'Root disk', collector: 'disk', color: 'secondary', unit: '%' },
   { key: 'temperature_celsius', label: 'Temperature', collector: 'temperature', color: 'temperature', unit: ' °C' },
 ] as const
 const channels = [...metrics,

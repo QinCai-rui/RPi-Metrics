@@ -7,8 +7,8 @@ import { metrics, type ChartSeries, type HistoryWindow } from './history'
 import type { Resource } from './routes'
 import { useTheme } from './Theme'
 
-const icons = { cpu_percent: CpuIcon, ram_percent: MemoryIcon, swap_percent: SwapIcon, disk_percent: HardDriveIcon, temperature_celsius: ThermometerIcon }
-const pages = { cpu_percent: 'cpu', ram_percent: 'memory', swap_percent: 'memory', disk_percent: 'storage', temperature_celsius: 'hardware' } as const
+const icons = { cpu_percent: CpuIcon, ram_percent: MemoryIcon, swap_percent: SwapIcon, root_disk_percent: HardDriveIcon, temperature_celsius: ThermometerIcon }
+const pages = { cpu_percent: 'cpu', ram_percent: 'memory', swap_percent: 'memory', root_disk_percent: 'storage', temperature_celsius: 'hardware' } as const
 
 function Trend({ first, second, window, unit }: { first: ChartSeries; second?: ChartSeries; window: HistoryWindow; unit: string }) {
   const series = useMemo(() => second ? [first, second] : [first], [first, second])
@@ -35,7 +35,7 @@ export function Readings({ snapshot, window, loading, link, live }: { snapshot: 
   const terminal = theme === 'terminal'
   const data = snapshot?.collectors
   const summary = snapshot?.summary ?? {}
-  const disk = data?.disk?.filesystems?.find(fs => fs.usage_percent != null && fs.usage_percent === summary.disk_percent)
+  const disk = data?.disk?.filesystems?.find(fs => fs.mountpoint === '/')
 
   if (theme === 'classic') {
     const system = data?.system
@@ -49,7 +49,7 @@ export function Readings({ snapshot, window, loading, link, live }: { snapshot: 
       ['Temperature', valueText(summary.temperature_celsius, ' °C'), 'temperature', 'hardware', ThermometerIcon],
       ['RAM', usedOfTotal(data?.memory?.ram), 'memory', 'memory', MemoryIcon],
       ['Swap', usedOfTotal(data?.memory?.swap), 'memory', 'memory', SwapIcon],
-      ['Disk Usage', valueText(summary.disk_percent, '%'), 'disk', 'storage', HardDriveIcon],
+      ['Root Disk Usage', valueText(summary.root_disk_percent, '%'), 'disk', 'storage', HardDriveIcon],
       [disk ? 'Disk Space (' + disk.mountpoint + ')' : 'Disk Space', usedOfTotal(disk), 'disk', 'storage', HardDriveIcon],
       ['Download', rate(summary.download_bytes_per_second), 'network', 'network', ArrowsDownUpIcon],
       ['Upload', rate(summary.upload_bytes_per_second), 'network', 'network', ArrowsDownUpIcon],
@@ -76,7 +76,7 @@ export function Readings({ snapshot, window, loading, link, live }: { snapshot: 
     cpu_percent: data?.cpu?.logical_cores != null ? `${data.cpu.logical_cores} logical cores` : 'All logical cores',
     ram_percent: usedOfTotal(data?.memory?.ram) ?? 'Physical memory',
     swap_percent: usedOfTotal(data?.memory?.swap) ?? 'Swap space',
-    disk_percent: disk ? [disk.mountpoint, usedOfTotal(disk)].filter(Boolean).join(' · ') : 'Most-used filesystem',
+    root_disk_percent: disk ? [disk.mountpoint, usedOfTotal(disk)].filter(Boolean).join(' · ') : 'Root filesystem (/)',
     temperature_celsius: sensor?.[0] ?? 'Hottest sensor',
   }
   const interfaces = Object.entries(data?.network?.interfaces ?? {}).filter(([, info]) => !['loopback', 'virtual'].includes(info.type)).map(([name]) => name).join(' + ')

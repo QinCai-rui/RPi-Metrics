@@ -195,7 +195,7 @@ footer{padding:32px 0 70px}
 <details><summary>Why does 127.0.0.1 work on every machine?</summary><p>That address means “back to me” in the network where a connection starts. In a browser on fedora-t2mba, <code>127.0.0.1:8180</code> reaches the preview hub. Its Podman container shares Fedora’s network, so the hub can reach the laptop’s agent at <code>127.0.0.1:7070</code>. For a Pi, the SSH server on the Pi opens the connection to that same address. It reaches the Pi’s own agent.</p></details>
 <details open><summary>Why did localhost change from Debian to Fedora?</summary>
 <p>The agent used to run inside a Debian container. It now runs directly on fedora-t2mba, so it reports Fedora and the laptop’s mounted filesystems. The hub can stay in Podman because the agent does the measuring.</p>
-<p>The two lab agents still run inside Debian containers. If Linux lists no physical mounts there, the agent checks the container’s root filesystem, <code>/</code>. Its usage tells you how full the storage behind that mount is, not how many bytes the container alone uses. For overlay filesystems the agent omits mount options because they can reveal private directory paths on the laptop.</p></details>
+<p>The two lab agents still run inside Debian containers. Each agent checks the container's root filesystem, <code>/</code>. Its usage tells you how full the storage behind that mount is, not how many bytes the container alone uses. For overlay filesystems the agent omits mount options because they can reveal private directory paths on the laptop.</p></details>
 <details><summary>Can the hub run by itself?</summary><p>Yes. On first setup, <code>fleetmuster-hub init --hub-only</code> creates an administrator and skips the local agent check. Regular <code>init</code> checks the local agent’s health and adds localhost. Both modes use the same hub. You can add SSH hosts to either one. Running initialization again preserves an existing installation.</p><p>The usual hub port is 8080. The preview uses 8180. The hub serves the built React dashboard and its data API from the same origin.</p></details>
 </section>
 
@@ -236,7 +236,7 @@ footer{padding:32px 0 70px}
 <details><summary>What does each collector actually read?</summary>
 <ul><li><b>CPU.</b> Linux counts time spent working, idle and waiting for I/O. The agent compares two readings, subtracts idle and I/O wait, and avoids double-counting guest time. It also reads per-core usage, frequencies and load averages.</li>
 <li><b>Memory.</b> RAM and swap have separate totals, available or free space, and percentages.</li>
-<li><b>Storage.</b> Each accessible filesystem reports capacity and usage. The overview shows the fullest filesystem. Disk I/O comes from separate read and write counters.</li>
+<li><b>Storage.</b> Each accessible filesystem reports capacity and usage. The overview shows usage for the root filesystem (<code>/</code>). Disk I/O comes from separate read and write counters.</li>
 <li><b>Network.</b> The agent divides the change in bytes by elapsed time. A counter increasing by 3 MiB over two seconds gives 1.5 MiB/s. The overview excludes virtual and loopback interfaces. Network details list them separately.</li>
 <li><b>Temperature.</b> The agent groups readings by sensor name. The overview shows the highest current reading. If the machine exposes no supported sensors, the value stays blank.</li>
 <li><b>System.</b> Linux and Python supply the hostname, distribution, kernel, architecture, boot time and uptime. Hardware details also use Linux device information. Available fields vary by machine.</li></ul>
@@ -389,8 +389,8 @@ const sources=[
   [
     "Find a container’s disk",
     "agent/metrics/disk.py · line 7",
-    "The agent first asks for physical mounts. Only if that list is empty does it search all mounts for the root filesystem. It skips mounts it cannot read.",
-    "partitions = psutil.disk_partitions(all=False)\nif not partitions:\n    # Container overlay roots are filtered out of the physical mount list.\n    partitions = [p for p in psutil.disk_partitions(all=True) if p.mountpoint == \"/\"]\n\nfor partition in partitions:\n    try:\n        usage = psutil.disk_usage(partition.mountpoint)\n    except OSError:\n        continue"
+    "The agent first asks for physical mounts. If the root filesystem is missing from that list, it searches all mounts for it. It skips mounts it cannot read.",
+    "partitions = psutil.disk_partitions(all=False)\nif not any(p.mountpoint == \"/\" for p in partitions):\n    # Container overlay roots are filtered out of the physical mount list.\n    partitions.extend(p for p in psutil.disk_partitions(all=True) if p.mountpoint == \"/\")\n\nfor partition in partitions:\n    try:\n        usage = psutil.disk_usage(partition.mountpoint)\n    except OSError:\n        continue"
   ],
   [
     "Read a snapshot",

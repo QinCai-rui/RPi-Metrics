@@ -13,7 +13,7 @@ export function Status({ host }: { host: Host }) {
 const usage = [
   { key: 'cpu_percent', label: 'CPU', resource: 'cpu', tone: 'primary', icon: CpuIcon },
   { key: 'ram_percent', label: 'Memory', resource: 'memory', tone: 'memory', icon: MemoryIcon },
-  { key: 'disk_percent', label: 'Disk', resource: 'storage', tone: 'secondary', icon: HardDriveIcon },
+  { key: 'root_disk_percent', label: 'Root disk', resource: 'storage', tone: 'secondary', icon: HardDriveIcon },
 ] as const
 
 export const defaultFilters = { query: '', filter: '', sort: '' }

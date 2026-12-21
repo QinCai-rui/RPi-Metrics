@@ -12,7 +12,7 @@ const hosts = [host('alpha', 97, 'stale'), host('beta', 0), host('charlie', null
 test('fleet highlights ignore stale and missing readings but retain real zeros', () => {
   expect(highestReading(hosts, 'cpu_percent')).toEqual({ host: hosts[3], value: 15 })
   expect(highestReading(hosts.slice(0, 3), 'cpu_percent')).toEqual({ host: hosts[1], value: 0 })
-  expect(highestReading(hosts, 'disk_percent')).toBeUndefined()
+  expect(highestReading(hosts, 'root_disk_percent')).toBeUndefined()
 })
 
 test('search narrows rows without hiding the fleet-wide peak or its resource link', () => {

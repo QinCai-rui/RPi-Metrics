@@ -5,9 +5,9 @@ def collect_disk():
     filesystems = []
 
     partitions = psutil.disk_partitions(all=False)
-    if not partitions:
+    if not any(p.mountpoint == "/" for p in partitions):
         # Container overlay roots are filtered out of the physical mount list.
-        partitions = [p for p in psutil.disk_partitions(all=True) if p.mountpoint == "/"]
+        partitions.extend(p for p in psutil.disk_partitions(all=True) if p.mountpoint == "/")
 
     for partition in partitions:
         try:

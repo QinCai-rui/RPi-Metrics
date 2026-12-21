@@ -49,7 +49,7 @@ export function HistoryRange({ range, window, onChange, live, showingLive, onMod
 type Plot = { label: string; unit: string; keys: Channel[] }
 const compute: Plot = { label: 'CPU utilization', unit: '%', keys: ['cpu_percent'] }
 const memory: Plot = { label: 'RAM and swap utilization', unit: '%', keys: ['ram_percent', 'swap_percent'] }
-const disk: Plot = { label: 'Peak filesystem utilization', unit: '%', keys: ['disk_percent'] }
+const disk: Plot = { label: 'Root filesystem usage (/)', unit: '%', keys: ['root_disk_percent'] }
 const throughput: Plot = { label: 'Network throughput', unit: ' MiB/s', keys: ['download_bytes_per_second', 'upload_bytes_per_second'] }
 const temperature: Plot = { label: 'Hottest sensor', unit: ' °C', keys: ['temperature_celsius'] }
 const plots: Record<Resource, Plot[]> = {
