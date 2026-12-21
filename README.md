@@ -23,7 +23,7 @@ Welcome to the **RPi Metrics** project! You can monitor your Raspberry Pi's CPU 
 
 ![Fleet dashboard showing six example Linux machines](docs/fleet.png)
 
-Select a machine to see its current readings and history. **Root disk** shows usage for `/`. Open **Storage** to see the other mounted filesystems.
+Select a machine to see its current readings and history.
 
 ![Raspberry Pi overview with current readings and history](docs/overview.png)
 
